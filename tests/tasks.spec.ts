@@ -51,12 +51,12 @@ test('move to tomorrow shows under Scheduled, someday returns it to the Inbox', 
   const id = uid();
   await add(page, `Later ${id} today`);
   await row(page, `Later ${id}`).getByLabel(`Move: Later ${id}`).click();
-  await row(page, `Later ${id}`).getByRole('button', { name: 'Tomorrow' }).click();
+  await page.getByRole('menuitem', { name: 'Tomorrow' }).click();
   await expect(row(page, `Later ${id}`)).toHaveCount(0);
   await view(page, 'Scheduled');
   await expect(row(page, `Later ${id}`)).toBeVisible();
   await row(page, `Later ${id}`).getByLabel(`Move: Later ${id}`).click();
-  await row(page, `Later ${id}`).getByRole('button', { name: /Someday/ }).click();
+  await page.getByRole('menuitem', { name: /Someday/ }).click();
   await view(page, 'Inbox');
   await expect(row(page, `Later ${id}`)).toBeVisible();
 });
