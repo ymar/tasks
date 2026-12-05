@@ -1,0 +1,10 @@
+{
+  "name": "tasks",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  // Replace database_id after `wrangler d1 create tasks-db`. "local" only works for local development.
+  "d1_databases": [{ "binding": "DB", "database_name": "tasks-db", "database_id": "local", "migrations_dir": "migrations" }],
+  "vars": { "TIMEZONE": "Europe/Amsterdam" }
+}

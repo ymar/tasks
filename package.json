@@ -1,36 +1,31 @@
 {
-  "name": "badumching",
+  "name": "tasks",
   "private": true,
-  "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "lint": "oxlint",
-    "test": "vitest run",
-    "preview": "vite preview"
+    "dev": "next dev -p 3100",
+    "build": "next build",
+    "typecheck": "tsc --noEmit",
+    "cf:build": "opennextjs-cloudflare build",
+    "cf:preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "db:migrate": "wrangler d1 migrations apply tasks-db --local",
+    "db:reset": "rm -rf .wrangler/state && npm run db:migrate",
+    "test": "playwright test"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.124.0",
-    "@azure/msal-browser": "^5.21.0",
-    "@supabase/server": "^1.5.3",
-    "@supabase/supabase-js": "^2.115.0",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
-    "three": "^0.186.0",
-    "use-webmcp-tool": "^0.2.0",
-    "zustand": "^5.0.15"
+    "@opennextjs/cloudflare": "1.20.20",
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/node": "^24.13.3",
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.4",
-    "@types/three": "^0.186.0",
-    "@vitejs/plugin-react": "^4.7.0",
-    "impeccable": "^4.0.3",
-    "oxlint": "^1.79.0",
-    "typescript": "~6.0.2",
-    "vite": "^6.4.3",
-    "vitest": "^3.2.7"
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@playwright/test": "^1.63.0",
+    "@tailwindcss/postcss": "^4.0.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.6.0",
+    "wrangler": "^4.0.0"
   }
 }
