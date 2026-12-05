@@ -1,5 +1,6 @@
 'use client';
 
+import { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { CalendarDays, Check, Inbox, Sun } from 'lucide-react';
@@ -15,9 +16,9 @@ const ITEMS = [
   { view: 'done', label: 'Done', icon: Check },
 ] as const;
 
-export function AppSidebar({ counts }: { counts: { today: number; inbox: number } }) {
-  const path = usePathname();
-  const view = useSearchParams().get('view') ?? 'today';
+type Counts = { today: number; inbox: number };
+
+export function AppSidebar({ counts }: { counts: Counts }) {
   return (
     <Sidebar>
       <SidebarHeader className="px-4 py-3 text-base font-semibold tracking-tight">Tasks</SidebarHeader>
@@ -25,6 +26,21 @@ export function AppSidebar({ counts }: { counts: { today: number; inbox: number 
         <SidebarGroup>
           <SidebarGroupLabel>Views</SidebarGroupLabel>
           <SidebarGroupContent>
+            <Suspense fallback={null}><NavItems counts={counts} /></Suspense>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </SidebarContent>
+    </Sidebar>
+  );
+}
+
+// The only part that reads the URL. It sits in its own Suspense boundary so the
+// sidebar shell hydrates with the rest of the page (a late-hydrating shell sees
+// the mobile flag already flipped and mismatches the server HTML).
+function NavItems({ counts }: { counts: Counts }) {
+  const path = usePathname();
+  const view = useSearchParams().get('view') ?? 'today';
+  return (
             <nav aria-label="Views"><SidebarMenu>
               {ITEMS.map(({ view: k, label, icon: Icon }) => {
                 const active = path === '/' && view === k;
@@ -40,9 +56,5 @@ export function AppSidebar({ counts }: { counts: { today: number; inbox: number 
                 );
               })}
             </SidebarMenu></nav>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-    </Sidebar>
   );
 }

@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Geist } from 'next/font/google';
-import { Suspense } from 'react';
 import { cn } from '@/lib/utils';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -21,11 +20,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body className="min-h-screen font-sans antialiased">
         <TooltipProvider>
           <SidebarProvider>
-            <Suspense fallback={null}><AppSidebar counts={n} /></Suspense>
+            <AppSidebar counts={n} />
             <SidebarInset>
               <header className="flex h-12 items-center gap-2 border-b px-4">
                 <SidebarTrigger aria-label="Toggle sidebar" />
-                <Separator orientation="vertical" className="h-4" />
+                <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-auto" />
                 <span className="text-sm text-muted-foreground">Tasks</span>
               </header>
               <main id="main" className="mx-auto w-full max-w-2xl px-4 pb-24 pt-8 md:pt-12">{children}</main>
