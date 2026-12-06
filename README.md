@@ -21,7 +21,7 @@ npm test             # Playwright: fresh local D1, next dev, tests/
 ```bash
 npx wrangler d1 create tasks-db      # then put the database_id in wrangler.jsonc
 npx wrangler d1 migrations apply tasks-db --remote
-npm run cf:build && npx wrangler deploy
+npm run build && npx wrangler deploy
 ```
 
 Task logic (`src/lib/task-logic.ts`, `duration.ts`, `format.ts`) is shared with the knowledgebase app.
