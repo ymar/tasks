@@ -2,7 +2,8 @@
 
 A calm, single-user task list. Next.js 16 on Cloudflare Workers (OpenNext adapter), D1 for storage, Tailwind 4.
 
-- Views: Today, Inbox, Scheduled, Done. Tick, move (today, tomorrow, someday), edit, delete.
+- Views: Today, Week (next seven days), Inbox, Scheduled, Done. Tick, move (today, tomorrow, someday), edit, delete.
+- Repeating tasks: type "every day / weekday / week / month / year" in the title, or set Repeat on the edit page. Ticking moves the date on instead of finishing the task.
 - Quick add understands the title: `Call Julie !! friday 2pm 30m` sets priority, date, time and estimate.
 - No auth code. Put Cloudflare Access in front before exposing it.
 
