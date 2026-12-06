@@ -3,7 +3,7 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { CalendarDays, Check, Inbox, Sun } from 'lucide-react';
+import { CalendarDays, CalendarRange, Check, Inbox, Sun } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
@@ -11,6 +11,7 @@ import {
 
 const ITEMS = [
   { view: 'today', label: 'Today', icon: Sun },
+  { view: 'week', label: 'Week', icon: CalendarRange },
   { view: 'inbox', label: 'Inbox', icon: Inbox },
   { view: 'scheduled', label: 'Scheduled', icon: CalendarDays },
   { view: 'done', label: 'Done', icon: Check },

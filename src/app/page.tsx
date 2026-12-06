@@ -3,13 +3,14 @@ import { Input } from '@/components/ui/input';
 import { addTask } from './actions';
 import TaskRow from './task-row';
 import { VIEWS, listTasks, today, type View } from '@/lib/db';
-import { dayLabel } from '@/lib/format';
+import { addDays, dayLabel } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
 
-const NAMES: Record<View, string> = { today: 'Today', inbox: 'Inbox', scheduled: 'Scheduled', done: 'Done' };
+const NAMES: Record<View, string> = { today: 'Today', week: 'Week', inbox: 'Inbox', scheduled: 'Scheduled', done: 'Done' };
 const EMPTY: Record<View, string> = {
   today: 'Nothing for today. Enjoy it, or pull something from the Inbox.',
+  week: 'The next seven days are clear.',
   inbox: 'Inbox zero. Tasks without a date land here.',
   scheduled: 'Nothing scheduled for later.',
   done: 'Nothing done yet.',
@@ -22,7 +23,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
 
   // Scheduled reads best grouped by day.
   const groups = new Map<string, typeof tasks>();
-  if (view === 'scheduled') for (const x of tasks) { const k = x.date ?? x.deadline ?? ''; groups.set(k, [...(groups.get(k) ?? []), x]); }
+  if (view === 'week') for (let i = 1; i <= 7; i++) groups.set(addDays(t, i), []);
+  if (view === 'scheduled' || view === 'week') for (const x of tasks) { const k = x.date ?? x.deadline ?? ''; groups.set(k, [...(groups.get(k) ?? []), x]); }
 
   return (
     <>
@@ -32,13 +34,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
         <Button type="submit" size="lg">Add</Button>
       </form>
 
-      {tasks.length === 0 ? (
+      {tasks.length === 0 && view !== 'week' ? (
         <p className="mt-8 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">{EMPTY[view]}</p>
-      ) : view === 'scheduled' ? (
+      ) : view === 'scheduled' || view === 'week' ? (
         [...groups].map(([day, rows]) => (
           <section key={day} className="mt-6" aria-label={dayLabel(day)}>
             <h2 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dayLabel(day)}</h2>
-            <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{rows.map((x) => <TaskRow key={x.id} task={x} today={t} />)}</ul>
+            <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{rows.length ? rows.map((x) => <TaskRow key={x.id} task={x} today={t} />) : <li className="px-3.5 py-2.5 text-sm text-muted-foreground">Nothing planned</li>}</ul>
           </section>
         ))
       ) : (

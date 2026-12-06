@@ -137,4 +137,12 @@ export function parseTaskTitle(raw: string, today: string): { title: string; pri
   return { title: title.replace(/\s+/g, ' ').trim() || raw.trim(), priority, date, time, estimate };
 }
 
+/** "every day", "every weekday", "every week", "every month", "every year" in a title -> repeat rule. */
+export function parseRepeat(raw: string): { title: string; repeat?: string } {
+  const m = raw.match(/(?:^|\s)every\s+(day|weekday|week|month|year)(?=\s|$)/i);
+  if (!m) return { title: raw };
+  const repeat = { day: 'Daily', weekday: 'Weekdays', week: 'Weekly', month: 'Monthly', year: 'Yearly' }[m[1].toLowerCase()];
+  return { title: raw.replace(m[0], ' ').replace(/\s+/g, ' ').trim() || raw, repeat };
+}
+
 export const PRIORITY_RANK: Record<string, number> = { High: 0, Medium: 1, Low: 2 };

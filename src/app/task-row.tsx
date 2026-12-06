@@ -25,6 +25,7 @@ export default function TaskRow({ task: t, today }: { task: Task; today: string 
         {t.title}
       </Link>
       <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+        {t.repeat ? <span title={`Repeats: ${t.repeat}`} aria-label={`Repeats ${t.repeat}`}>↻</span> : null}
         {t.estimate ? <span className="tabular-nums">{formatMinutes(t.estimate)}</span> : null}
         {t.time ? <span className="tabular-nums">{t.time}</span> : null}
         {t.date && <span className={late ? 'text-destructive' : ''}>{shortDate(t.date)}</span>}

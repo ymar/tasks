@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { createTask, moveTask, removeTask, setDone, today, updateTask, type Priority } from '@/lib/db';
 import { isIsoDay, parseTime } from '@/lib/format';
 import { parseMinutes } from '@/lib/duration';
-import { parseTaskTitle } from '@/lib/task-logic';
+import { REPEATS, parseRepeat, parseTaskTitle } from '@/lib/task-logic';
 
 const text = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
 const day = (v: string) => (isIsoDay(v) ? v : null);
@@ -15,11 +15,15 @@ const prio = (v: string): Priority | null => (v === 'High' || v === 'Medium' || 
 export async function addTask(form: FormData) {
   const raw = text(form, 'title').slice(0, 500);
   if (!raw) return;
-  const t = parseTaskTitle(raw, await today());
+  const r = parseRepeat(raw);
+  const now = await today();
+  const t = parseTaskTitle(r.title, now);
   await createTask({
     title: t.title || raw,
     priority: prio(t.priority ?? ''),
-    date: day(text(form, 'date')) ?? t.date ?? null,
+    // A repeating task needs a date to repeat from; default to today.
+    date: day(text(form, 'date')) ?? t.date ?? (r.repeat ? now : null),
+    repeat: r.repeat ?? null,
     time: t.time ?? null,
     estimate: t.estimate ?? null,
   });
@@ -50,6 +54,7 @@ export async function save(form: FormData) {
     time: parseTime(text(form, 'time')),
     deadline: day(text(form, 'deadline')),
     estimate: minutes,
+    repeat: (REPEATS as readonly string[]).includes(text(form, 'repeat')) && text(form, 'repeat') !== 'Chosen days' ? text(form, 'repeat') : null,
   });
   revalidatePath('/');
   redirect('/');

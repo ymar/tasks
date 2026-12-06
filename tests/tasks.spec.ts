@@ -86,3 +86,29 @@ test('works at phone width without sideways scroll', async ({ page }) => {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(0);
 });
+
+test('"every day" makes a task repeat: ticking moves it on instead of finishing it', async ({ page }) => {
+  const id = uid();
+  await add(page, `Stretch ${id} every day`);
+  const r = row(page, `Stretch ${id}`);
+  await expect(r).toBeVisible();
+  await expect(r.getByLabel('Repeats Daily')).toBeVisible();
+  await r.getByRole('checkbox').click();
+  await expect(row(page, `Stretch ${id}`)).toHaveCount(0); // gone from Today
+  await view(page, 'Week');
+  await expect(row(page, `Stretch ${id}`)).toBeVisible(); // tomorrow
+  await view(page, 'Done');
+  await expect(row(page, `Stretch ${id}`)).toHaveCount(0); // never finished
+});
+
+test('a task dated tomorrow shows in Week, and Repeat can be set on the edit page', async ({ page }) => {
+  const id = uid();
+  await add(page, `Plan ${id} tomorrow`);
+  await view(page, 'Week');
+  await expect(row(page, `Plan ${id}`)).toBeVisible();
+  await row(page, `Plan ${id}`).getByRole('link', { name: new RegExp(`Plan ${id}`) }).click();
+  await page.getByLabel('Repeat', { exact: true }).selectOption('Weekly');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await view(page, 'Week');
+  await expect(row(page, `Plan ${id}`).getByLabel('Repeats Weekly')).toBeVisible();
+});
