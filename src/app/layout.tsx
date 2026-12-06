@@ -13,6 +13,11 @@ const geist = Geist({ subsets: ['latin'], variable: '--font-sans' });
 export const metadata: Metadata = { title: 'Tasks', description: 'A calm task list.' };
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 
+// The sidebar counts come from D1, so every route (including the built-in
+// not-found page) must render per request. Without this, `next build` tries to
+// prerender /_not-found and queries a database that doesn't exist at build time.
+export const dynamic = 'force-dynamic';
+
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const n = await counts();
   return (
