@@ -5,14 +5,14 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { notFound } from 'next/navigation';
 import { remove, save } from '../../actions';
-import { getTask, listGoals } from '@/lib/db';
+import { getTask, listGoals, listWorkspaces } from '@/lib/db';
 import { formatMinutes } from '@/lib/duration';
 
 export const dynamic = 'force-dynamic';
 
 export default async function TaskPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
   const [{ id }, { error }] = await Promise.all([params, searchParams]);
-  const [t, goals] = await Promise.all([getTask(id), listGoals(true)]);
+  const [t, goals, wsList] = await Promise.all([getTask(id), listGoals(true), listWorkspaces()]);
   if (!t) notFound();
   const shown = goals.filter((g) => !g.archived_at || g.id === t.goal_id);
   return (
@@ -38,6 +38,12 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
               <option value="">No goal</option>
               {shown.map((g) => <option key={g.id} value={g.id}>{g.name}{g.archived_at ? ' (archived)' : ''}</option>)}
             </select>
+          </div>
+          <div className="space-y-1.5"><Label htmlFor="f-workspace">Workspace</Label>
+            <select id="f-workspace" name="workspace_id" defaultValue={t.workspace_id} aria-describedby="f-workspace-hint" className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm">
+              {wsList.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+            <p id="f-workspace-hint" className="text-xs text-muted-foreground">A task with a goal follows the goal&apos;s workspace.</p>
           </div>
           <div className="space-y-1.5"><Label htmlFor="f-priority">Priority</Label>
             <select id="f-priority" name="priority" defaultValue={t.priority ?? ''} className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"><option value="">None</option><option>High</option><option>Medium</option><option>Low</option></select>

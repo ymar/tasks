@@ -26,3 +26,16 @@ export function takeGoalTag<G extends { id: string; name: string }>(title: strin
   if (!goal) return { title };
   return { title: title.replace(m[0], ' ').replace(/\s+/g, ' ').trim() || title, goalId: goal.id };
 }
+
+/**
+ * Pull an "@work" token out of a title and match it against workspace names, like takeGoalTag.
+ * Only a token at the start or after a space counts, so "mail jan@example.com" is left alone.
+ */
+export function takeWorkspaceTag<W extends { id: string; name: string }>(title: string, workspaces: W[]): { title: string; workspaceId?: string } {
+  const m = title.match(/(?:^|\s)@([\p{L}\p{N}][\p{L}\p{N}-]*)(?=\s|$)/u);
+  if (!m) return { title };
+  const tag = slug(m[1]);
+  const w = workspaces.find((x) => slug(x.name) === tag || x.id === tag) ?? workspaces.find((x) => slug(x.name).startsWith(tag));
+  if (!w) return { title };
+  return { title: title.replace(m[0], ' ').replace(/\s+/g, ' ').trim() || title, workspaceId: w.id };
+}

@@ -1,12 +1,13 @@
 import Link from 'next/link';
 import { doneByWeek, listWeekRows, today } from '@/lib/db';
+import { currentScope } from '@/lib/scope';
 import { formatMinutes } from '@/lib/duration';
 import { isoWeek, mondayOf, weekRange } from '@/lib/week';
 
 export const dynamic = 'force-dynamic';
 
 export default async function ArchivePage() {
-  const [t, done, rows] = await Promise.all([today(), doneByWeek(), listWeekRows()]);
+  const [t, done, rows] = await Promise.all([today(), doneByWeek(await currentScope()), listWeekRows()]);
   const current = mondayOf(t);
   const meta = new Map(rows.map((r) => [r.start, r]));
   const weeks = [...new Set([...done.keys(), ...meta.keys()])].filter((w) => w < current).sort().reverse();

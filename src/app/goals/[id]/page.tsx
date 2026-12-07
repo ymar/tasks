@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addTask, archiveGoal, editGoal } from '../../actions';
 import TaskRow from '../../task-row';
-import { getGoal, goalTasks, today } from '@/lib/db';
+import { getGoal, goalTasks, listWorkspaces, today } from '@/lib/db';
 import { formatMinutes } from '@/lib/duration';
 import { GOAL_COLORS, goalColor } from '@/lib/goals';
 
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function GoalPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [g, t] = await Promise.all([getGoal(id), today()]);
+  const [g, t, wsList] = await Promise.all([getGoal(id), today(), listWorkspaces()]);
   if (!g) notFound();
   const { open, done } = await goalTasks(id);
   const openMinutes = open.reduce((n, x) => n + (x.estimate ?? 0), 0);
@@ -27,6 +27,9 @@ export default async function GoalPage({ params }: { params: Promise<{ id: strin
           className="h-auto min-w-0 flex-1 border-0 bg-transparent px-0 text-3xl font-bold tracking-tight shadow-none focus-visible:ring-0 md:text-3xl dark:bg-transparent" />
         <select name="color" defaultValue={g.color} aria-label="Colour" className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm">
           {GOAL_COLORS.map((c, i) => <option key={c.name} value={i}>{c.name}</option>)}
+        </select>
+        <select name="workspace_id" defaultValue={g.workspace_id} aria-label="Goal workspace" title="Moving a goal takes its tasks along" className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm">
+          {wsList.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
         </select>
         <Button type="submit" variant="outline" size="sm">Save</Button>
       </form>

@@ -1,12 +1,14 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import {
-  createGoal, createTask, getGoal, listGoals, moveTask, removeTask, rollOver, saveWeek, setDayHours, setDone, today, updateGoal,
-  updateTask, wrapUpDay, type Priority,
+  DEFAULT_WORKSPACE, createGoal, createTask, getGoal, listGoals, listWorkspaces, moveTask, removeTask, rollOver, saveWeek, setDayHours,
+  setDone, today, updateGoal, updateTask, wrapUpDay, type Priority,
 } from '@/lib/db';
-import { GOAL_COLORS, takeGoalTag } from '@/lib/goals';
+import { GOAL_COLORS, takeGoalTag, takeWorkspaceTag } from '@/lib/goals';
+import { SCOPE_COOKIE, currentScope } from '@/lib/scope';
 import { mondayOf } from '@/lib/week';
 import { isIsoDay, parseTime } from '@/lib/format';
 import { parseMinutes } from '@/lib/duration';
@@ -20,12 +22,15 @@ const prio = (v: string): Priority | null => (v === 'High' || v === 'Medium' || 
 export async function addTask(form: FormData) {
   const raw = text(form, 'title').slice(0, 500);
   if (!raw) return;
-  const [now, goals] = await Promise.all([today(), listGoals()]);
+  const [now, goals, workspaces, scope] = await Promise.all([today(), listGoals(), listWorkspaces(), currentScope()]);
   // "#hiring" picks the goal; a goal field on the form (a goal's own page) wins.
   const g = takeGoalTag(raw, goals);
   const goalField = text(form, 'goal_id');
   const goal_id = goals.some((x) => x.id === goalField) ? goalField : g.goalId ?? null;
-  const r = parseRepeat(g.title);
+  // The workspace: the goal's if there is one, else "@work", else the one being shown.
+  const w = takeWorkspaceTag(g.title, workspaces);
+  const workspace_id = goals.find((x) => x.id === goal_id)?.workspace_id ?? w.workspaceId ?? scope ?? DEFAULT_WORKSPACE;
+  const r = parseRepeat(w.title);
   const t = parseTaskTitle(r.title, now);
   await createTask({
     title: t.title || raw,
@@ -36,6 +41,7 @@ export async function addTask(form: FormData) {
     time: t.time ?? null,
     estimate: t.estimate ?? null,
     goal_id,
+    workspace_id,
   });
   revalidatePath('/', 'layout');
 }
@@ -57,6 +63,9 @@ export async function save(form: FormData) {
   const title = text(form, 'title');
   if (!title) return redirect(`/task/${id}?error=title`);
   const minutes = text(form, 'estimate') ? parseMinutes(text(form, 'estimate')) : null;
+  const goal = text(form, 'goal_id') ? await getGoal(text(form, 'goal_id')) : null;
+  // A task linked to a goal sits in the goal's workspace.
+  const workspace_id = goal?.workspace_id ?? (await workspaceField(form));
   await updateTask(id, {
     title: title.slice(0, 500),
     notes: text(form, 'notes').slice(0, 20000),
@@ -66,7 +75,8 @@ export async function save(form: FormData) {
     deadline: day(text(form, 'deadline')),
     estimate: minutes,
     repeat: (REPEATS as readonly string[]).includes(text(form, 'repeat')) && text(form, 'repeat') !== 'Chosen days' ? text(form, 'repeat') : null,
-    goal_id: text(form, 'goal_id') && (await getGoal(text(form, 'goal_id'))) ? text(form, 'goal_id') : null,
+    goal_id: goal?.id ?? null,
+    ...(workspace_id ? { workspace_id } : {}),
   });
   revalidatePath('/', 'layout');
   redirect('/');
@@ -81,7 +91,7 @@ export async function remove(form: FormData) {
 /** Close a day: what is left moves to the next weekday. */
 export async function wrapUp(form: FormData) {
   const d = day(text(form, 'day')) ?? (await today());
-  const n = await wrapUpDay(d);
+  const n = await wrapUpDay(d, await currentScope());
   revalidatePath('/', 'layout');
   const back = text(form, 'back') === 'week' ? '/week' : '/?view=today';
   redirect(`${back}${back.includes('?') ? '&' : '?'}wrapped=${n}`);
@@ -90,7 +100,7 @@ export async function wrapUp(form: FormData) {
 /** Send everything left over from earlier weeks back to the Inbox. */
 export async function rollOverWeek(form: FormData) {
   const monday = mondayOf(day(text(form, 'monday')) ?? (await today()));
-  await rollOver(monday);
+  await rollOver(monday, await currentScope());
   revalidatePath('/', 'layout');
 }
 
@@ -117,14 +127,16 @@ export async function addGoal(form: FormData) {
   const name = text(form, 'name').slice(0, 120);
   if (!name) return;
   const n = (await listGoals(true)).length;
-  await createGoal(name, text(form, 'color') ? color(form) : n % GOAL_COLORS.length);
+  const workspace_id = (await workspaceField(form)) ?? (await currentScope()) ?? DEFAULT_WORKSPACE;
+  await createGoal(name, text(form, 'color') ? color(form) : n % GOAL_COLORS.length, workspace_id);
   revalidatePath('/', 'layout');
 }
 
 export async function editGoal(form: FormData) {
   const id = text(form, 'id');
   const name = text(form, 'name').slice(0, 120);
-  await updateGoal(id, { ...(name ? { name } : {}), color: color(form) });
+  const workspace_id = await workspaceField(form);
+  await updateGoal(id, { ...(name ? { name } : {}), color: color(form), ...(workspace_id ? { workspace_id } : {}) });
   revalidatePath('/', 'layout');
 }
 
@@ -137,5 +149,21 @@ export async function archiveGoal(form: FormData) {
 export async function saveDayHours(form: FormData) {
   const n = Number(text(form, 'hours').replace(',', '.'));
   if (Number.isFinite(n) && n > 0 && n <= 24) await setDayHours(n);
+  revalidatePath('/', 'layout');
+}
+
+/** A workspace id from the form, if it names one that exists. */
+async function workspaceField(form: FormData): Promise<string | null> {
+  const v = text(form, 'workspace_id');
+  if (!v) return null;
+  return (await listWorkspaces()).some((w) => w.id === v) ? v : null;
+}
+
+/** The workspace switcher: show one workspace, or all of them ("all"). */
+export async function setWorkspace(form: FormData) {
+  const v = text(form, 'workspace');
+  const ok = v === 'all' || (await listWorkspaces()).some((w) => w.id === v);
+  if (!ok) return;
+  (await cookies()).set(SCOPE_COOKIE, v, { path: '/', maxAge: 60 * 60 * 24 * 365, sameSite: 'lax', httpOnly: true });
   revalidatePath('/', 'layout');
 }

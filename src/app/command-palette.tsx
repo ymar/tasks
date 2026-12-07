@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search } from 'lucide-react';
-import { addTask } from './actions';
+import { addTask, setWorkspace } from './actions';
 import type { SidebarGoal } from './app-sidebar';
+import type { SidebarWorkspace } from './workspace-switcher';
 
 type Item = { id: string; label: string; hint?: string; run: () => void };
 
@@ -22,7 +23,7 @@ const PAGES: [string, string][] = [
 ];
 
 /** Ctrl/⌘+K: jump to a view or goal, add a task, or search. */
-export function CommandPalette({ goals }: { goals: SidebarGoal[] }) {
+export function CommandPalette({ goals, workspaces }: { goals: SidebarGoal[]; workspaces: SidebarWorkspace[] }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -56,6 +57,10 @@ export function CommandPalette({ goals }: { goals: SidebarGoal[] }) {
     const list: Item[] = [
       ...PAGES.filter(([l]) => match(l)).map(([label, href]) => ({ id: href, label, hint: 'Go to', run: () => go(href) })),
       ...goals.filter((g) => match(g.name)).map((g) => ({ id: g.id, label: g.name, hint: 'Goal', run: () => go(`/goals/${g.id}`) })),
+      ...[...workspaces, { id: 'all', name: 'All workspaces' }].filter((w) => match(`Switch to ${w.name}`)).map((w) => ({
+        id: `ws-${w.id}`, label: `Switch to ${w.name}`, hint: 'Workspace',
+        run: () => { close(); const f = new FormData(); f.set('workspace', w.id); start(async () => { await setWorkspace(f); router.refresh(); }); },
+      })),
     ];
     if (s) {
       const title = q.trim();
@@ -67,7 +72,7 @@ export function CommandPalette({ goals }: { goals: SidebarGoal[] }) {
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, goals]);
+  }, [q, goals, workspaces]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setSel((i) => Math.min(items.length - 1, i + 1)); }

@@ -3,7 +3,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addTask, rollOverWeek, saveDayHours, saveIntention, wrapUp } from '../actions';
 import TaskRow from '../task-row';
-import { carriedInto, dayHours, getWeek, listGoals, listTasks, today, weekTasks, type Task } from '@/lib/db';
+import { carriedInto, dayHours, getWeek, listGoals, listTasks, listWorkspaces, today, weekTasks, type Task } from '@/lib/db';
+import { currentScope } from '@/lib/scope';
 import { addDays, isIsoDay, shortDate } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
 import { goalColor } from '@/lib/goals';
@@ -18,18 +19,22 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
   const t = await today();
   const thisMonday = mondayOf(t);
   const monday = start && isIsoDay(start) ? mondayOf(start) : thisMonday;
-  const [tasks, week, hours, goalList, inbox, carried] = await Promise.all([
-    weekTasks(monday), getWeek(monday), dayHours(), listGoals(true), listTasks('inbox'),
-    monday === thisMonday ? carriedInto(monday) : Promise.resolve([] as Task[]),
+  const scope = await currentScope();
+  const [everything, week, hours, goalList, wsList, inbox, carried] = await Promise.all([
+    weekTasks(monday), getWeek(monday), dayHours(), listGoals(true), listWorkspaces(), listTasks('inbox', scope),
+    monday === thisMonday ? carriedInto(monday, scope) : Promise.resolve([] as Task[]),
   ]);
+  // The board shows the chosen workspace, but a day's hours are shared: capacity counts everything.
+  const tasks = scope ? everything.filter((x) => x.workspace_id === scope) : everything;
   const goals = new Map(goalList.map((g) => [g.id, g]));
+  const workspaces = new Map(wsList.map((w) => [w.id, w]));
   const cols = weekColumns(monday);
   const moveDays: [string, string][] = cols.map((c) => [c.from, c.label]);
   const planned = (x: Task) => x.date ?? x.deadline ?? '';
   const isCurrent = monday === thisMonday;
-  const idle = goalList.filter((g) => !g.archived_at && !tasks.some((x) => x.goal_id === g.id));
+  const idle = goalList.filter((g) => !g.archived_at && (!scope || g.workspace_id === scope) && !tasks.some((x) => x.goal_id === g.id));
 
-  const row = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} days={moveDays} compact />;
+  const row = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} workspace={scope ? undefined : workspaces.get(x.workspace_id)} days={moveDays} compact />;
 
   return (
     <div data-wide>
@@ -77,7 +82,8 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
         {cols.map((c) => {
           const rows = tasks.filter((x) => planned(x) >= c.from && planned(x) <= c.to);
           const open = rows.filter((x) => !x.done_at);
-          const used = minutes(rows);
+          const used = minutes(everything.filter((x) => planned(x) >= c.from && planned(x) <= c.to));
+          const elsewhere = used - minutes(rows);
           const cap = hours * 60;
           const over = c.weekday && used > cap;
           const isToday = t >= c.from && t <= c.to;
@@ -87,7 +93,7 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
               <header className="flex items-baseline justify-between gap-2 px-3.5 pt-3">
                 <h2 className="text-sm font-semibold">{c.label} <span className="font-normal text-muted-foreground">{c.weekday ? shortDate(c.from) : `${shortDate(c.from)}–${shortDate(c.to)}`}</span></h2>
                 {c.weekday ? (
-                  <span className={`text-xs tabular-nums ${over ? 'font-medium text-destructive' : 'text-muted-foreground'}`} title="Estimated time planned against the day's hours">
+                  <span className={`text-xs tabular-nums ${over ? 'font-medium text-destructive' : 'text-muted-foreground'}`} title={`Estimated time planned against the day's hours${elsewhere ? `, including ${formatMinutes(elsewhere)} in other workspaces` : ''}`}>
                     {formatMinutes(used || 0).replace(/^0m$/, '0h')} / {formatMinutes(cap)}
                   </span>
                 ) : used ? <span className="text-xs tabular-nums text-muted-foreground">{formatMinutes(used)}</span> : null}
@@ -97,6 +103,7 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
                   <div className={`h-full ${over ? 'bg-destructive' : 'bg-primary/60'}`} style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />
                 </div>
               )}
+              {elsewhere > 0 && <p className="mx-3.5 mt-1 text-[11px] text-muted-foreground">Includes {formatMinutes(elsewhere)} in other workspaces</p>}
               <ul className="mt-2 flex-1 divide-y divide-border">
                 {rows.length ? rows.map(row) : <li className="px-3.5 py-2.5 text-sm text-muted-foreground">Nothing planned</li>}
               </ul>
