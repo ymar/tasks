@@ -127,8 +127,7 @@ test.describe('goal tree in the app', () => {
     await expect(row(page, `Fix login ${id}`)).toHaveAttribute('data-done', 'true');
 
     await page.goto('/week');
-    await page.getByRole('button', { name: 'Week options' }).click();
-    await page.getByRole('menuitem', { name: 'Review this week' }).click();
+    await page.getByRole('navigation', { name: 'Weeks' }).getByRole('button', { name: 'Review' }).click();
     const time = page.getByRole('region', { name: 'Where the time went' });
     const top = time.locator('li', { hasText: `Ship ${id}` });
     await expect(top).toContainText('45m');
