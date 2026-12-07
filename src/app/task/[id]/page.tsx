@@ -9,6 +9,7 @@ import { addBlockerAction, addStepAction, promoteStepAction, remove, removeBlock
 import { blockerCandidates, getTask, listGoals, listSteps, listWorkspaces, taskLinks, type Task } from '@/lib/db';
 import { formatMinutes } from '@/lib/duration';
 import { StepTitle } from './step-title';
+import { GoalOptions } from '../../goal-options';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,7 +48,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           <div className="space-y-1.5"><Label htmlFor="f-goal">Goal</Label>
             <select id="f-goal" name="goal_id" defaultValue={t.goal_id ?? ''} className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm">
               <option value="">No goal</option>
-              {shown.map((g) => <option key={g.id} value={g.id}>{g.name}{g.archived_at ? ' (archived)' : ''}</option>)}
+              <GoalOptions goals={shown} />
             </select>
           </div>
           <div className="space-y-1.5"><Label htmlFor="f-workspace">Workspace</Label>

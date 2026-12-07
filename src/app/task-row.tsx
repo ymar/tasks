@@ -45,7 +45,7 @@ export default function TaskRow({ task: t, today, goal, workspace, days, compact
           </span>
         )}
         {goal && (
-          <Link href={`/goals/${goal.id}`} title={`Goal: ${goal.name}`} aria-label={`Goal: ${goal.name}`} className="flex max-w-28 items-center gap-1 hover:underline">
+          <Link href={`/goals/${goal.id}`} title={`Goal: ${goal.path || goal.name}`} aria-label={`Goal: ${goal.name}`} className="flex max-w-28 items-center gap-1 hover:underline">
             <span className={`h-2 w-2 shrink-0 rounded-full ${goalColor(goal.color).dot}`} aria-hidden="true" />
             {!compact && <span className="hidden truncate sm:inline">{goal.name}</span>}
           </Link>
