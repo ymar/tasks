@@ -3,6 +3,8 @@ import { Input } from '@/components/ui/input';
 import TaskRow from '../task-row';
 import { listGoals, listWorkspaces, searchTasks, today } from '@/lib/db';
 import { isIsoDay } from '@/lib/format';
+import { subtree } from '@/lib/rollup';
+import { GoalOptions } from '../goal-options';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +21,8 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
   const goal = goalList.some((g) => g.id === p.goal) ? p.goal! : '';
   const workspace = wsList.some((w) => w.id === p.workspace) ? p.workspace! : '';
   const asked = !!(q || goal || workspace || status || from || to);
-  const results = asked ? await searchTasks({ q, goal, workspace, status, from, to }) : [];
+  // A goal includes everything under it.
+  const results = asked ? await searchTasks({ q, goals: goal ? [...subtree(goal, goalList)] : undefined, workspace, status, from, to }) : [];
   const goals = new Map(goalList.map((g) => [g.id, g]));
   const workspaces = new Map(wsList.map((w) => [w.id, w]));
   const select = 'h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm';
@@ -35,7 +38,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <select name="goal" defaultValue={goal} aria-label="Goal" className={select}>
             <option value="">Any goal</option>
-            {goalList.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            <GoalOptions goals={goalList} />
           </select>
           <select name="workspace" defaultValue={workspace} aria-label="Workspace" className={select}>
             <option value="">Any workspace</option>
