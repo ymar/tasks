@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import {
-  DEFAULT_WORKSPACE, createGoal, createTask, getGoal, listGoals, listWorkspaces, moveTask, removeTask, rollOver, saveWeek, setDayHours,
+  DEFAULT_WORKSPACE, addBlocker, addStep, createGoal, promoteStep, removeBlocker, removeStep, renameStep, setStepDone, createTask, getGoal, listGoals, listWorkspaces, moveTask, removeTask, rollOver, saveWeek, setDayHours,
   setDone, today, updateGoal, updateTask, wrapUpDay, type Priority,
 } from '@/lib/db';
 import { GOAL_COLORS, takeGoalTag, takeWorkspaceTag } from '@/lib/goals';
@@ -165,5 +165,43 @@ export async function setWorkspace(form: FormData) {
   const ok = v === 'all' || (await listWorkspaces()).some((w) => w.id === v);
   if (!ok) return;
   (await cookies()).set(SCOPE_COOKIE, v, { path: '/', maxAge: 60 * 60 * 24 * 365, sameSite: 'lax', httpOnly: true });
+  revalidatePath('/', 'layout');
+}
+
+// ---------------------------------------------------------------- steps and blockers
+
+
+export async function addStepAction(form: FormData) {
+  const id = text(form, 'task_id');
+  // One step per line, so a pasted list becomes a checklist.
+  for (const line of text(form, 'title').split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 50)) await addStep(id, line.slice(0, 300));
+  revalidatePath('/', 'layout');
+}
+export async function toggleStep(form: FormData) {
+  await setStepDone(text(form, 'id'), text(form, 'done') === '1');
+  revalidatePath('/', 'layout');
+}
+export async function renameStepAction(form: FormData) {
+  const title = text(form, 'title').slice(0, 300);
+  if (title) await renameStep(text(form, 'id'), title);
+  revalidatePath('/', 'layout');
+}
+export async function removeStepAction(form: FormData) {
+  await removeStep(text(form, 'id'));
+  revalidatePath('/', 'layout');
+}
+export async function promoteStepAction(form: FormData) {
+  await promoteStep(text(form, 'id'));
+  revalidatePath('/', 'layout');
+}
+export async function addBlockerAction(form: FormData) {
+  const id = text(form, 'task_id');
+  const blocker = text(form, 'blocker_id');
+  if (!blocker) return;
+  if (!(await addBlocker(id, blocker))) return redirect(`/task/${id}?error=loop`);
+  revalidatePath('/', 'layout');
+}
+export async function removeBlockerAction(form: FormData) {
+  await removeBlocker(text(form, 'task_id'), text(form, 'blocker_id'));
   revalidatePath('/', 'layout');
 }
