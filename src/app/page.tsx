@@ -2,11 +2,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addTask, wrapUp } from './actions';
 import TaskRow from './task-row';
-import { VIEWS, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task, type View } from '@/lib/db';
+import { VIEWS, dayHours, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task, type View } from '@/lib/db';
 import { Priorities } from './priorities';
 import { mondayOf } from '@/lib/week';
 import { currentScope } from '@/lib/scope';
 import { addDays, dayLabel } from '@/lib/format';
+import { formatMinutes } from '@/lib/duration';
+import { DayCard } from './week/day-card';
+import { AddField, CARD, CardDate, LIST, fmt } from './week/board';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +26,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
   const { view: v, wrapped } = await searchParams;
   const view: View = (VIEWS as readonly string[]).includes(v ?? '') ? (v as View) : 'today';
   const scope = await currentScope();
-  const [tasks, t, goalList, wsList] = await Promise.all([listTasks(view, scope), today(), listGoals(true), listWorkspaces()]);
+  const [tasks, t, goalList, wsList, hours] = await Promise.all([listTasks(view, scope), today(), listGoals(true), listWorkspaces(), dayHours()]);
   const goals = new Map(goalList.map((g) => [g.id, g]));
   // Today shows the week's priorities above the day, so the day gets planned against them.
   const monday = mondayOf(t);
@@ -39,8 +42,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
   if (view === 'week') for (let i = 1; i <= 7; i++) groups.set(addDays(t, i), []);
   if (view === 'scheduled' || view === 'week') for (const x of tasks) { const k = x.date ?? x.deadline ?? ''; groups.set(k, [...(groups.get(k) ?? []), x]); }
 
+  // Next 7 days: one column per day, tomorrow first, like the week board.
+  const next7 = view === 'week' ? Array.from({ length: 7 }, (_, i) => addDays(t, i + 1)) : [];
+  const nextDays: [string, string][] = next7.map((d) => [d, fmt(d, { weekday: 'long' })]);
+  const boardRow = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} workspace={scope ? undefined : workspaces.get(x.workspace_id)} days={nextDays} compact />;
+
   return (
-    <>
+    <div data-wide={view === 'week' || undefined}>
       <div className="flex items-end justify-between gap-3">
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">{NAMES[view]}</h1>
         {openToday && (
@@ -61,9 +69,38 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
         <Button type="submit" size="lg">Add</Button>
       </form>
 
-      {tasks.length === 0 && view !== 'week' ? (
+      {view === 'week' ? (
+        <div className="-mx-4 mt-6 grid snap-x snap-mandatory auto-cols-[80%] grid-flow-col gap-2.5 overflow-x-auto px-4 pb-2 [contain:inline-size] sm:auto-cols-[15rem] lg:mx-0 lg:auto-cols-[minmax(7.5rem,1fr)] lg:px-0">
+          {next7.map((d) => {
+            const rows = groups.get(d) ?? [];
+            const used = rows.reduce((n, x) => n + (x.estimate ?? 0), 0);
+            const weekend = [0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay());
+            const cap = hours * 60;
+            const over = !weekend && used > cap;
+            const name = fmt(d, { weekday: 'long' });
+            return (
+              <DayCard key={d} to={d} label={dayLabel(d)} className={`${CARD} min-h-[22rem] snap-start lg:px-3 border-border ${weekend ? 'bg-muted/40' : ''}`}>
+                <header className="flex items-end justify-between gap-2 pb-2">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <h2 className="text-[11px] font-semibold uppercase tracking-[0.09em] text-muted-foreground">{name}</h2>
+                    <span className={`whitespace-nowrap text-xs tabular-nums ${over ? 'font-medium text-destructive' : 'text-muted-foreground'}`} title={weekend ? 'Estimated time planned' : "Estimated time planned against the day's hours"}>
+                      {weekend ? (used ? formatMinutes(used) : '\u00a0') : `${formatMinutes(used).replace(/^0m$/, '0h')} / ${formatMinutes(cap)}`}
+                    </span>
+                  </div>
+                  <CardDate from={d} to={d} month={d === next7[0] || d.endsWith('-01')} />
+                </header>
+                <div className="mb-1.5 h-px bg-border" aria-hidden="true">
+                  {!weekend && used > 0 && <div className={`h-0.5 -translate-y-px rounded-full ${over ? 'bg-destructive' : 'bg-foreground/50'}`} style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />}
+                </div>
+                <ul data-list className={LIST}>{rows.map(boardRow)}</ul>
+                <AddField label={name} date={d} />
+              </DayCard>
+            );
+          })}
+        </div>
+      ) : tasks.length === 0 ? (
         <p className="mt-8 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">{EMPTY[view]}</p>
-      ) : view === 'scheduled' || view === 'week' ? (
+      ) : view === 'scheduled' ? (
         [...groups].map(([day, rows]) => (
           <section key={day} className="mt-6" aria-label={dayLabel(day)}>
             <h2 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">{dayLabel(day)}</h2>
@@ -73,6 +110,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
       ) : (
         <ul className="mt-6 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{tasks.map(row)}</ul>
       )}
-    </>
+    </div>
   );
 }

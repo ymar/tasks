@@ -112,3 +112,22 @@ test('a task dated tomorrow shows in Next 7 days, and Repeat can be set on the e
   await view(page, 'Next 7 days');
   await expect(row(page, `Plan ${id}`).getByLabel('Repeats Weekly')).toBeVisible();
 });
+
+test('Next 7 days is a board: seven day columns, add to a day, drag to another', async ({ page }) => {
+  const id = uid();
+  await page.setViewportSize({ width: 1400, height: 1000 });
+  await page.goto('/?view=week');
+  const cols = page.locator('section[data-day]');
+  await expect(cols).toHaveCount(7);
+  const first = cols.nth(0);
+  const field = first.getByLabel(/^Add to /);
+  await field.fill(`Board ${id} 1h`);
+  await field.press('Enter');
+  await expect(first.locator('[data-task]', { hasText: `Board ${id}` })).toBeVisible();
+  await expect(first.locator('header')).toContainText('1h');
+
+  const third = cols.nth(2);
+  await first.locator('[data-task]', { hasText: `Board ${id}` }).dragTo(third);
+  await expect(third.locator('[data-task]', { hasText: `Board ${id}` })).toBeVisible();
+  await expect(first.locator('[data-task]', { hasText: `Board ${id}` })).toHaveCount(0);
+});
