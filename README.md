@@ -5,6 +5,7 @@ A calm, single-user task list. Next.js 16 on Cloudflare Workers (OpenNext adapte
 - Views: Today, Week (next seven days), Inbox, Scheduled, Done. Tick, move (today, tomorrow, someday), edit, delete.
 - Repeating tasks: type "every day / weekday / week / month / year" in the title, or set Repeat on the edit page. Ticking moves the date on instead of finishing the task.
 - Quick add understands the title: `Call Julie !! friday 2pm 30m` sets priority, date, time and estimate.
+- Weekly planning: a Week board (Mon–Fri, weekend, unplanned) with an intention line and planned hours per day against capacity. Goals that tasks serve (`#goal` in quick add), "Wrap up today" and a rollover that count how often a task was pushed on, a weekly Review (time per goal, what's still open, what you keep pushing), an Archive of past weeks, Search, and a Ctrl+K command palette.
 - No auth code. Put Cloudflare Access in front before exposing it.
 
 ## Develop
@@ -20,7 +21,7 @@ npm test             # Playwright: fresh local D1, next dev, tests/
 
 ```bash
 npx wrangler d1 create tasks-db      # then put the database_id in wrangler.jsonc
-npx wrangler d1 migrations apply tasks-db --remote
+npx wrangler d1 migrations apply tasks-db --remote   # before deploying code that needs a new migration
 npm run build && npx wrangler deploy
 ```
 

@@ -6,7 +6,8 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/s
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Separator } from '@/components/ui/separator';
 import { AppSidebar } from './app-sidebar';
-import { counts } from '@/lib/db';
+import { counts, listGoals } from '@/lib/db';
+import { CommandPalette } from './command-palette';
 
 const geist = Geist({ subsets: ['latin'], variable: '--font-sans' });
 
@@ -19,20 +20,22 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 export const dynamic = 'force-dynamic';
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const n = await counts();
+  const [n, goalRows] = await Promise.all([counts(), listGoals()]);
+  const goals = goalRows.map(({ id, name, color }) => ({ id, name, color }));
   return (
     <html lang="en" className={cn('font-sans', geist.variable)}>
       <body className="min-h-screen font-sans antialiased">
         <TooltipProvider>
           <SidebarProvider>
-            <AppSidebar counts={n} />
+            <AppSidebar counts={n} goals={goals} />
             <SidebarInset>
               <header className="flex h-12 items-center gap-2 border-b px-4">
                 <SidebarTrigger aria-label="Toggle sidebar" />
                 <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-auto" />
                 <span className="text-sm text-muted-foreground">Tasks</span>
+                <CommandPalette goals={goals} />
               </header>
-              <main id="main" className="mx-auto w-full max-w-2xl px-4 pb-24 pt-8 md:pt-12">{children}</main>
+              <main id="main" className="mx-auto w-full max-w-2xl px-4 pb-24 pt-8 md:pt-12 has-[[data-wide]]:max-w-6xl">{children}</main>
             </SidebarInset>
           </SidebarProvider>
         </TooltipProvider>

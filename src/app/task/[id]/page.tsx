@@ -5,15 +5,16 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { notFound } from 'next/navigation';
 import { remove, save } from '../../actions';
-import { getTask } from '@/lib/db';
+import { getTask, listGoals } from '@/lib/db';
 import { formatMinutes } from '@/lib/duration';
 
 export const dynamic = 'force-dynamic';
 
 export default async function TaskPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
   const [{ id }, { error }] = await Promise.all([params, searchParams]);
-  const t = await getTask(id);
+  const [t, goals] = await Promise.all([getTask(id), listGoals(true)]);
   if (!t) notFound();
+  const shown = goals.filter((g) => !g.archived_at || g.id === t.goal_id);
   return (
     <>
       <Link href="/" className="text-sm text-muted-foreground hover:text-ink">← Tasks</Link>
@@ -32,10 +33,17 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           <div className="space-y-1.5"><Label htmlFor="f-repeat">Repeat</Label>
             <select id="f-repeat" name="repeat" defaultValue={t.repeat ?? ''} className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"><option value="">Never</option><option>Daily</option><option>Weekdays</option><option>Weekly</option><option>Monthly</option><option>Yearly</option></select>
           </div>
-          <div className="space-y-1.5 sm:col-span-2"><Label htmlFor="f-priority">Priority</Label>
+          <div className="space-y-1.5"><Label htmlFor="f-goal">Goal</Label>
+            <select id="f-goal" name="goal_id" defaultValue={t.goal_id ?? ''} className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm">
+              <option value="">No goal</option>
+              {shown.map((g) => <option key={g.id} value={g.id}>{g.name}{g.archived_at ? ' (archived)' : ''}</option>)}
+            </select>
+          </div>
+          <div className="space-y-1.5"><Label htmlFor="f-priority">Priority</Label>
             <select id="f-priority" name="priority" defaultValue={t.priority ?? ''} className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"><option value="">None</option><option>High</option><option>Medium</option><option>Low</option></select>
           </div>
         </div>
+        {t.carries > 0 && !t.done_at && <p className="text-sm text-muted-foreground">Pushed on {t.carries === 1 ? 'once' : `${t.carries} times`} without getting done.</p>}
         <div className="space-y-1.5"><Label htmlFor="f-notes">Notes</Label><Textarea id="f-notes" name="notes" defaultValue={t.notes} rows={8} /></div>
         <div className="flex items-center gap-2">
           <Button type="submit">Save</Button>

@@ -3,23 +3,33 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { CalendarDays, CalendarRange, Check, Inbox, Sun } from 'lucide-react';
+import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Inbox, LayoutGrid, Search, Sun, Target } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
 } from '@/components/ui/sidebar';
+import { goalColor } from '@/lib/goals';
 
 const ITEMS = [
   { view: 'today', label: 'Today', icon: Sun },
-  { view: 'week', label: 'Week', icon: CalendarRange },
+  { view: 'week', label: 'Next 7 days', icon: CalendarRange },
   { view: 'inbox', label: 'Inbox', icon: Inbox },
   { view: 'scheduled', label: 'Scheduled', icon: CalendarDays },
   { view: 'done', label: 'Done', icon: Check },
 ] as const;
 
-type Counts = { today: number; inbox: number };
+const PLAN = [
+  { href: '/week', label: 'Week', icon: LayoutGrid },
+  { href: '/goals', label: 'Goals', icon: Target },
+  { href: '/review', label: 'Review', icon: ClipboardCheck },
+  { href: '/archive', label: 'Archive', icon: Archive },
+  { href: '/search', label: 'Search', icon: Search },
+] as const;
 
-export function AppSidebar({ counts }: { counts: Counts }) {
+type Counts = { today: number; inbox: number };
+export type SidebarGoal = { id: string; name: string; color: number };
+
+export function AppSidebar({ counts, goals }: { counts: Counts; goals: SidebarGoal[] }) {
   return (
     <Sidebar>
       <SidebarHeader className="px-4 py-3 text-base font-semibold tracking-tight">Tasks</SidebarHeader>
@@ -30,12 +40,26 @@ export function AppSidebar({ counts }: { counts: Counts }) {
             <Suspense fallback={null}><NavItems counts={counts} /></Suspense>
           </SidebarGroupContent>
         </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>Plan</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <PlanItems />
+          </SidebarGroupContent>
+        </SidebarGroup>
+        {goals.length > 0 && (
+          <SidebarGroup>
+            <SidebarGroupLabel>Goals</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <GoalItems goals={goals} />
+            </SidebarGroupContent>
+          </SidebarGroup>
+        )}
       </SidebarContent>
     </Sidebar>
   );
 }
 
-// The only part that reads the URL. It sits in its own Suspense boundary so the
+// The only part that reads the URL query. It sits in its own Suspense boundary so the
 // sidebar shell hydrates with the rest of the page (a late-hydrating shell sees
 // the mobile flag already flipped and mismatches the server HTML).
 function NavItems({ counts }: { counts: Counts }) {
@@ -57,5 +81,44 @@ function NavItems({ counts }: { counts: Counts }) {
                 );
               })}
             </SidebarMenu></nav>
+  );
+}
+
+function PlanItems() {
+  const path = usePathname();
+  return (
+    <nav aria-label="Plan"><SidebarMenu>
+      {PLAN.map(({ href, label, icon: Icon }) => {
+        const active = path === href;
+        return (
+          <SidebarMenuItem key={href}>
+            <SidebarMenuButton isActive={active} render={<Link href={href} aria-current={active ? 'page' : undefined} />}>
+              <Icon />
+              <span>{label}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        );
+      })}
+    </SidebarMenu></nav>
+  );
+}
+
+function GoalItems({ goals }: { goals: SidebarGoal[] }) {
+  const path = usePathname();
+  return (
+    <nav aria-label="Goals"><SidebarMenu>
+      {goals.map((g) => {
+        const href = `/goals/${g.id}`;
+        const active = path === href;
+        return (
+          <SidebarMenuItem key={g.id}>
+            <SidebarMenuButton isActive={active} render={<Link href={href} aria-current={active ? 'page' : undefined} />}>
+              <span className={`ml-0.5 h-2 w-2 shrink-0 rounded-full ${goalColor(g.color).dot}`} aria-hidden="true" />
+              <span>{g.name}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        );
+      })}
+    </SidebarMenu></nav>
   );
 }
