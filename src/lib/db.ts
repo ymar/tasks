@@ -1,6 +1,7 @@
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { addDays, todayIn } from './format';
 import { PRIORITY_RANK, nextDateOnComplete } from './task-logic';
+import { localDate, mondayOf, nextWorkday } from './week';
 
 export type Priority = 'High' | 'Medium' | 'Low';
 export interface Task {
@@ -13,16 +14,18 @@ export interface Task {
   deadline: string | null;
   estimate: number | null;
   repeat: string | null;
+  goal_id: string | null;
+  carries: number;
   done_at: string | null;
   created_at: string;
 }
 export const VIEWS = ['today', 'week', 'inbox', 'scheduled', 'done'] as const;
 export type View = (typeof VIEWS)[number];
 
-const COLUMNS = 'id, title, notes, priority, date, time, deadline, estimate, repeat, done_at, created_at';
+const COLUMNS = 'id, title, notes, priority, date, time, deadline, estimate, repeat, goal_id, carries, done_at, created_at';
 const now = () => new Date().toISOString();
 
-async function cf() {
+export async function cf() {
   const { env } = await getCloudflareContext({ async: true });
   return env;
 }
@@ -85,14 +88,15 @@ export interface NewTask {
   time?: string | null;
   estimate?: number | null;
   repeat?: string | null;
+  goal_id?: string | null;
 }
 export async function createTask(input: NewTask): Promise<string> {
   const id = crypto.randomUUID();
   const at = now();
   const d = await database();
   await d
-    .prepare('INSERT INTO tasks (id, title, priority, date, time, estimate, repeat, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, input.title, input.priority ?? null, input.date ?? null, input.time ?? null, input.estimate ?? null, input.repeat ?? null, at, at)
+    .prepare('INSERT INTO tasks (id, title, priority, date, time, estimate, repeat, goal_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, input.title, input.priority ?? null, input.date ?? null, input.time ?? null, input.estimate ?? null, input.repeat ?? null, input.goal_id ?? null, at, at)
     .run();
   return id;
 }
@@ -106,8 +110,9 @@ export interface TaskPatch {
   deadline?: string | null;
   estimate?: number | null;
   repeat?: string | null;
+  goal_id?: string | null;
 }
-const FIELDS = ['title', 'notes', 'priority', 'date', 'time', 'deadline', 'estimate', 'repeat'] as const;
+const FIELDS = ['title', 'notes', 'priority', 'date', 'time', 'deadline', 'estimate', 'repeat', 'goal_id'] as const;
 export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
   const keys = FIELDS.filter((k) => k in patch);
   if (!keys.length) return;
@@ -140,8 +145,211 @@ export async function removeTask(id: string): Promise<void> {
   await d.prepare('UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').bind(now(), now(), id).run();
 }
 
-/** Where a quick move puts a task: today, tomorrow, or no date at all (someday, back to the Inbox). */
-export async function moveTask(id: string, to: 'today' | 'tomorrow' | 'someday'): Promise<void> {
+/** Where a quick move puts a task: today, tomorrow, a given day, or no date at all (someday, back to the Inbox). */
+export async function moveTask(id: string, to: 'today' | 'tomorrow' | 'someday' | `${number}-${number}-${number}`): Promise<void> {
   const t = await today();
-  await updateTask(id, { date: to === 'today' ? t : to === 'tomorrow' ? addDays(t, 1) : null });
+  await updateTask(id, { date: to === 'today' ? t : to === 'tomorrow' ? addDays(t, 1) : to === 'someday' ? null : to });
+}
+
+
+// ---------------------------------------------------------------- goals
+
+export interface Goal {
+  id: string;
+  name: string;
+  color: number;
+  archived_at: string | null;
+}
+export async function listGoals(withArchived = false): Promise<Goal[]> {
+  const d = await database();
+  const { results } = await d
+    .prepare(`SELECT id, name, color, archived_at FROM goals ${withArchived ? '' : 'WHERE archived_at IS NULL'} ORDER BY archived_at IS NOT NULL, created_at`)
+    .all<Goal>();
+  return results;
+}
+export async function getGoal(id: string): Promise<Goal | null> {
+  return (await database()).prepare('SELECT id, name, color, archived_at FROM goals WHERE id = ?').bind(id).first<Goal>();
+}
+export async function createGoal(name: string, color: number): Promise<string> {
+  const id = crypto.randomUUID();
+  await (await database()).prepare('INSERT INTO goals (id, name, color, created_at) VALUES (?, ?, ?, ?)').bind(id, name, color, now()).run();
+  return id;
+}
+export async function updateGoal(id: string, patch: { name?: string; color?: number; archived?: boolean }): Promise<void> {
+  const d = await database();
+  if (patch.name !== undefined) await d.prepare('UPDATE goals SET name = ? WHERE id = ?').bind(patch.name, id).run();
+  if (patch.color !== undefined) await d.prepare('UPDATE goals SET color = ? WHERE id = ?').bind(patch.color, id).run();
+  if (patch.archived !== undefined) await d.prepare('UPDATE goals SET archived_at = ? WHERE id = ?').bind(patch.archived ? now() : null, id).run();
+}
+
+/** Open tasks under a goal, plus the ones finished most recently. */
+export async function goalTasks(id: string): Promise<{ open: Task[]; done: Task[] }> {
+  const d = await database();
+  const [open, done] = await Promise.all([
+    d.prepare(`SELECT ${COLUMNS} FROM tasks WHERE goal_id = ? AND deleted_at IS NULL AND done_at IS NULL`).bind(id).all<Task>(),
+    d.prepare(`SELECT ${COLUMNS} FROM tasks WHERE goal_id = ? AND deleted_at IS NULL AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 30`).bind(id).all<Task>(),
+  ]);
+  return { open: open.results.sort(byUrgency), done: done.results };
+}
+
+// ---------------------------------------------------------------- weeks
+
+export interface WeekRow {
+  start: string;
+  intention: string;
+  review_notes: string;
+  reviewed_at: string | null;
+}
+export async function getWeek(start: string): Promise<WeekRow> {
+  const r = await (await database()).prepare('SELECT start, intention, review_notes, reviewed_at FROM weeks WHERE start = ?').bind(start).first<WeekRow>();
+  return r ?? { start, intention: '', review_notes: '', reviewed_at: null };
+}
+export async function saveWeek(start: string, patch: { intention?: string; review_notes?: string; reviewed?: boolean }): Promise<void> {
+  const d = await database();
+  const w = await getWeek(start);
+  const reviewed_at = patch.reviewed === undefined ? w.reviewed_at : patch.reviewed ? (w.reviewed_at ?? now()) : null;
+  await d
+    .prepare(
+      `INSERT INTO weeks (start, intention, review_notes, reviewed_at) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(start) DO UPDATE SET intention = ?2, review_notes = ?3, reviewed_at = ?4`,
+    )
+    .bind(start, patch.intention ?? w.intention, patch.review_notes ?? w.review_notes, reviewed_at)
+    .run();
+}
+export async function listWeekRows(): Promise<WeekRow[]> {
+  const { results } = await (await database()).prepare('SELECT start, intention, review_notes, reviewed_at FROM weeks ORDER BY start DESC').all<WeekRow>();
+  return results;
+}
+
+/** Every task planned (or due, when unplanned) in the week starting `monday`, open or done. */
+export async function weekTasks(monday: string): Promise<Task[]> {
+  const { results } = await (await database())
+    .prepare(`SELECT ${COLUMNS} FROM tasks WHERE deleted_at IS NULL AND COALESCE(date, deadline) BETWEEN ?1 AND ?2`)
+    .bind(monday, addDays(monday, 6))
+    .all<Task>();
+  return results.sort(byUrgency);
+}
+
+/** Open tasks planned before `monday` that never got done: what rolls into this week. */
+export async function carriedInto(monday: string): Promise<Task[]> {
+  const { results } = await (await database())
+    .prepare(`SELECT ${COLUMNS} FROM tasks WHERE deleted_at IS NULL AND done_at IS NULL AND date < ?1`)
+    .bind(monday)
+    .all<Task>();
+  return results.sort(byUrgency);
+}
+
+/** Tasks finished between two days (inclusive), by the day they were ticked in the app's time zone. */
+export async function doneBetween(from: string, to: string): Promise<(Task & { done_day: string })[]> {
+  const tz = (await cf()).TIMEZONE;
+  const { results } = await (await database())
+    .prepare(`SELECT ${COLUMNS} FROM tasks WHERE deleted_at IS NULL AND done_at >= ?1 AND done_at < ?2 ORDER BY done_at`)
+    .bind(`${addDays(from, -1)}T00:00:00Z`, `${addDays(to, 2)}T00:00:00Z`)
+    .all<Task>();
+  return results
+    .map((t) => ({ ...t, done_day: localDate(t.done_at!, tz) }))
+    .filter((t) => t.done_day >= from && t.done_day <= to);
+}
+
+/** Finished work per week (by Monday), newest first: for the archive. */
+export async function doneByWeek(): Promise<Map<string, { count: number; minutes: number }>> {
+  const tz = (await cf()).TIMEZONE;
+  const { results } = await (await database())
+    .prepare('SELECT done_at, estimate FROM tasks WHERE deleted_at IS NULL AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 10000')
+    .all<{ done_at: string; estimate: number | null }>();
+  const out = new Map<string, { count: number; minutes: number }>();
+  for (const r of results) {
+    const k = mondayOf(localDate(r.done_at, tz));
+    const v = out.get(k) ?? { count: 0, minutes: 0 };
+    v.count += 1;
+    v.minutes += r.estimate ?? 0;
+    out.set(k, v);
+  }
+  return out;
+}
+
+/**
+ * Close a day: every open, non-repeating task planned for `day` or earlier moves to the next
+ * weekday, and counts one more carry. Repeating tasks keep their own rhythm. Returns how many moved.
+ */
+export async function wrapUpDay(day: string): Promise<number> {
+  const r = await (await database())
+    .prepare('UPDATE tasks SET date = ?1, carries = carries + 1, updated_at = ?2 WHERE deleted_at IS NULL AND done_at IS NULL AND repeat IS NULL AND date <= ?3')
+    .bind(nextWorkday(day), now(), day)
+    .run();
+  return r.meta.changes ?? 0;
+}
+
+/** Monday rollover: what is left from earlier weeks goes back to the Inbox for triage, one more carry each. */
+export async function rollOver(monday: string): Promise<number> {
+  const r = await (await database())
+    .prepare('UPDATE tasks SET date = NULL, carries = carries + 1, updated_at = ?1 WHERE deleted_at IS NULL AND done_at IS NULL AND repeat IS NULL AND date < ?2')
+    .bind(now(), monday)
+    .run();
+  return r.meta.changes ?? 0;
+}
+
+/** Open tasks that have been pushed on twice or more, most-pushed first. */
+export async function staleTasks(min = 2): Promise<Task[]> {
+  const { results } = await (await database())
+    .prepare(`SELECT ${COLUMNS} FROM tasks WHERE deleted_at IS NULL AND done_at IS NULL AND carries >= ? ORDER BY carries DESC, created_at`)
+    .bind(min)
+    .all<Task>();
+  return results;
+}
+
+// ---------------------------------------------------------------- search
+
+export interface SearchQuery {
+  q?: string;
+  goal?: string;
+  status?: 'open' | 'done' | '';
+  from?: string;
+  to?: string;
+}
+/** Title and notes, newest touched first. Dates filter on the planned day, or the day it was done. */
+export async function searchTasks(s: SearchQuery): Promise<Task[]> {
+  const where = ['deleted_at IS NULL'];
+  const args: unknown[] = [];
+  if (s.q) {
+    where.push("(title LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')");
+    const like = `%${s.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    args.push(like, like);
+  }
+  if (s.goal) { where.push('goal_id = ?'); args.push(s.goal); }
+  if (s.status === 'open') where.push('done_at IS NULL');
+  if (s.status === 'done') where.push('done_at IS NOT NULL');
+  if (s.from) { where.push('COALESCE(substr(done_at, 1, 10), date, deadline, substr(created_at, 1, 10)) >= ?'); args.push(s.from); }
+  if (s.to) { where.push('COALESCE(substr(done_at, 1, 10), date, deadline, substr(created_at, 1, 10)) <= ?'); args.push(s.to); }
+  const { results } = await (await database())
+    .prepare(`SELECT ${COLUMNS} FROM tasks WHERE ${where.join(' AND ')} ORDER BY updated_at DESC LIMIT 100`)
+    .bind(...args)
+    .all<Task>();
+  return results;
+}
+
+// ---------------------------------------------------------------- settings
+
+export const DEFAULT_DAY_HOURS = 6;
+export async function dayHours(): Promise<number> {
+  const r = await (await database()).prepare("SELECT value FROM settings WHERE key = 'day_hours'").first<{ value: string }>();
+  const n = Number(r?.value);
+  return Number.isFinite(n) && n > 0 && n <= 24 ? n : DEFAULT_DAY_HOURS;
+}
+export async function setDayHours(n: number): Promise<void> {
+  await (await database())
+    .prepare("INSERT INTO settings (key, value) VALUES ('day_hours', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1")
+    .bind(String(n))
+    .run();
+}
+
+/** Per goal: open tasks, and when something under it was last finished. */
+export async function goalCounts(): Promise<Map<string, { open: number; last_done: string | null }>> {
+  const { results } = await (await database())
+    .prepare(
+      `SELECT goal_id, SUM(done_at IS NULL) AS open, MAX(done_at) AS last_done
+       FROM tasks WHERE deleted_at IS NULL AND goal_id IS NOT NULL GROUP BY goal_id`,
+    )
+    .all<{ goal_id: string; open: number; last_done: string | null }>();
+  return new Map(results.map((r) => [r.goal_id, { open: r.open ?? 0, last_done: r.last_done }]));
 }

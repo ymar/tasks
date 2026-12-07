@@ -1,0 +1,142 @@
+import Link from 'next/link';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { saveReview } from '../actions';
+import TaskRow from '../task-row';
+import { doneBetween, getWeek, goalCounts, listGoals, staleTasks, today, weekTasks } from '@/lib/db';
+import { addDays, dayLabel, isIsoDay, shortDate } from '@/lib/format';
+import { formatMinutes } from '@/lib/duration';
+import { goalColor } from '@/lib/goals';
+import { isoWeek, localDate, mondayOf, weekRange } from '@/lib/week';
+
+export const dynamic = 'force-dynamic';
+
+export default async function ReviewPage({ searchParams }: { searchParams: Promise<{ start?: string }> }) {
+  const { start } = await searchParams;
+  const t = await today();
+  // By default: last week, the one a Monday review looks back on.
+  const monday = start && isIsoDay(start) ? mondayOf(start) : addDays(mondayOf(t), -7);
+  const sunday = addDays(monday, 6);
+  const [week, done, planned, goalList, counts, stale] = await Promise.all([
+    getWeek(monday), doneBetween(monday, sunday), weekTasks(monday), listGoals(true), goalCounts(), staleTasks(),
+  ]);
+  const goals = new Map(goalList.map((g) => [g.id, g]));
+  const left = planned.filter((x) => !x.done_at);
+  const doneMinutes = done.reduce((n, x) => n + (x.estimate ?? 0), 0);
+  const byGoal = new Map<string, { count: number; minutes: number }>();
+  for (const x of done) {
+    const k = x.goal_id ?? '';
+    const v = byGoal.get(k) ?? { count: 0, minutes: 0 };
+    v.count += 1;
+    v.minutes += x.estimate ?? 0;
+    byGoal.set(k, v);
+  }
+  const idle = goalList.filter((g) => !g.archived_at && !byGoal.has(g.id));
+  const max = Math.max(1, ...[...byGoal.values()].map((v) => v.minutes || v.count));
+  const days = [...new Set(done.map((x) => x.done_day))].sort();
+  const isFuture = monday > mondayOf(t);
+
+  return (
+    <>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Review · Week {isoWeek(monday)}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{weekRange(monday)}{week.reviewed_at ? ' · reviewed' : ''}</p>
+        </div>
+        <nav aria-label="Weeks" className="flex items-center gap-1">
+          <Button variant="ghost" size="sm" nativeButton={false} render={<Link href={`/review?start=${addDays(monday, -7)}`} />}>←</Button>
+          <Button variant="ghost" size="sm" nativeButton={false} render={<Link href={`/review?start=${addDays(monday, 7)}`} />}>→</Button>
+          <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/week?start=${monday}`} />}>Open week</Button>
+        </nav>
+      </div>
+      {week.intention && <p className="mt-4 border-l-2 border-border pl-3 italic text-muted-foreground">{week.intention}</p>}
+
+      <dl className="mt-6 grid grid-cols-3 gap-3">
+        {[
+          ['Finished', String(done.length)],
+          ['Estimated time', doneMinutes ? formatMinutes(doneMinutes) : '–'],
+          ['Left open', String(left.length)],
+        ].map(([k, v]) => (
+          <div key={k} className="rounded-xl border border-border bg-card px-3.5 py-3">
+            <dt className="text-xs text-muted-foreground">{k}</dt>
+            <dd className="mt-0.5 text-2xl font-semibold tabular-nums">{v}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {isFuture && <p className="mt-6 text-sm text-muted-foreground">This week hasn&apos;t happened yet.</p>}
+
+      {byGoal.size > 0 && (
+        <section aria-label="Where the time went" className="mt-8">
+          <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Where the time went</h2>
+          <ul className="space-y-2">
+            {[...byGoal].sort((a, b) => b[1].minutes - a[1].minutes || b[1].count - a[1].count).map(([id, v]) => {
+              const g = goals.get(id);
+              return (
+                <li key={id || 'none'} className="grid grid-cols-[8rem_1fr_auto] items-center gap-3 text-sm">
+                  <span className="truncate">{g ? g.name : <span className="text-muted-foreground">No goal</span>}</span>
+                  <span className="h-2 overflow-hidden rounded-full bg-muted"><span className={`block h-full ${g ? goalColor(g.color).dot : 'bg-muted-foreground/40'}`} style={{ width: `${((v.minutes || v.count) / max) * 100}%` }} /></span>
+                  <span className="text-xs tabular-nums text-muted-foreground">{v.count} · {v.minutes ? formatMinutes(v.minutes) : 'no estimate'}</span>
+                </li>
+              );
+            })}
+          </ul>
+          {idle.length > 0 && (
+            <p className="mt-3 text-sm text-muted-foreground">
+              Nothing finished for{' '}
+              {idle.map((g, i) => {
+                const last = counts.get(g.id)?.last_done;
+                return (
+                  <span key={g.id}>{i > 0 && (i === idle.length - 1 ? ' and ' : ', ')}<Link href={`/goals/${g.id}`} className="text-foreground hover:underline">{g.name}</Link>{last ? ` (last ${shortDate(localDate(last, undefined))})` : ''}</span>
+                );
+              })}.
+            </p>
+          )}
+        </section>
+      )}
+
+      {left.length > 0 && (
+        <section aria-label="Still open" className="mt-8">
+          <h2 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Still open from this week</h2>
+          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{left.map((x) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} />)}</ul>
+        </section>
+      )}
+
+      {stale.length > 0 && (
+        <section aria-label="Keep pushing" className="mt-8">
+          <h2 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">You keep pushing these</h2>
+          <p className="mb-2 text-sm text-muted-foreground">Do it, give it a day, send it to someday, or delete it.</p>
+          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{stale.map((x) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} />)}</ul>
+        </section>
+      )}
+
+      {days.length > 0 && (
+        <section aria-label="Finished" className="mt-8">
+          <h2 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Finished</h2>
+          {days.map((d) => (
+            <div key={d} className="mb-3">
+              <h3 className="mb-1 text-xs text-muted-foreground">{dayLabel(d)}</h3>
+              <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                {done.filter((x) => x.done_day === d).map((x) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} />)}
+              </ul>
+            </div>
+          ))}
+        </section>
+      )}
+
+      <form action={saveReview} className="mt-8 space-y-3 border-t border-border pt-6">
+        <input type="hidden" name="start" value={monday} />
+        <div className="space-y-1.5">
+          <Label htmlFor="review-notes">What went well, what to change</Label>
+          <Textarea id="review-notes" name="notes" defaultValue={week.review_notes} rows={5} />
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="reviewed" value="1" defaultChecked={!!week.reviewed_at} className="h-4 w-4" />
+          Mark this week as reviewed
+        </label>
+        <Button type="submit">Save review</Button>
+      </form>
+    </>
+  );
+}

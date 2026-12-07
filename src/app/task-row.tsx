@@ -1,13 +1,23 @@
 import Link from 'next/link';
 import { toggleDone } from './actions';
 import { MoveMenu } from './move-menu';
-import type { Task } from '@/lib/db';
+import type { Goal, Task } from '@/lib/db';
+import { goalColor } from '@/lib/goals';
 import { formatMinutes } from '@/lib/duration';
 import { shortDate } from '@/lib/format';
 
 const PRIO = { High: '!!!', Medium: '!!', Low: '!' } as const;
 
-export default function TaskRow({ task: t, today }: { task: Task; today: string }) {
+export default function TaskRow({ task: t, today, goal, days, compact }: {
+  task: Task;
+  today: string;
+  /** The goal this task serves, when it has one. */
+  goal?: Goal;
+  /** Extra "move to" days for the menu, e.g. the days of the week on the planner. */
+  days?: [string, string][];
+  /** Week board: hide the planned date (the column says it). */
+  compact?: boolean;
+}) {
   const done = !!t.done_at;
   const late = !done && ((t.date ?? '') !== '' && t.date! < today || (t.deadline ?? '') !== '' && t.deadline! < today);
   return (
@@ -25,13 +35,20 @@ export default function TaskRow({ task: t, today }: { task: Task; today: string 
         {t.title}
       </Link>
       <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+        {goal && (
+          <Link href={`/goals/${goal.id}`} title={`Goal: ${goal.name}`} aria-label={`Goal: ${goal.name}`} className="flex max-w-28 items-center gap-1 hover:underline">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${goalColor(goal.color).dot}`} aria-hidden="true" />
+            {!compact && <span className="hidden truncate sm:inline">{goal.name}</span>}
+          </Link>
+        )}
+        {!done && t.carries > 0 ? <span title={`Pushed on ${t.carries}×`} aria-label={`Pushed on ${t.carries} times`} className={t.carries >= 2 ? 'text-amber-600' : ''}>↷{t.carries}</span> : null}
         {t.repeat ? <span title={`Repeats: ${t.repeat}`} aria-label={`Repeats ${t.repeat}`}>↻</span> : null}
         {t.estimate ? <span className="tabular-nums">{formatMinutes(t.estimate)}</span> : null}
         {t.time ? <span className="tabular-nums">{t.time}</span> : null}
-        {t.date && <span className={late ? 'text-destructive' : ''}>{shortDate(t.date)}</span>}
+        {t.date && !compact && <span className={late ? 'text-destructive' : ''}>{shortDate(t.date)}</span>}
         {t.deadline && <span className={late ? 'text-destructive' : ''}>due {shortDate(t.deadline)}</span>}
       </span>
-      {!done && <MoveMenu id={t.id} title={t.title} />}
+      {!done && <MoveMenu id={t.id} title={t.title} days={days} />}
     </li>
   );
 }
