@@ -4,7 +4,7 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
-  // Replace database_id after `wrangler d1 create tasks-db`. "local" only works for local development.
-  "d1_databases": [{ "binding": "DB", "database_name": "tasks-db", "database_id": "local", "migrations_dir": "migrations" }],
+  // Remote D1 database (tasks-db). Local dev uses .wrangler/state regardless of this id.
+  "d1_databases": [{ "binding": "DB", "database_name": "tasks-db", "database_id": "4232db84-a966-4e41-af55-f1012d9bbfa9", "migrations_dir": "migrations" }],
   "vars": { "TIMEZONE": "Europe/Amsterdam" }
 }
