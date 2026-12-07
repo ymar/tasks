@@ -2,6 +2,8 @@ import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { addDays, todayIn } from './format';
 import { PRIORITY_RANK, nextDateOnComplete } from './task-logic';
 import { localDate, mondayOf, nextWorkday } from './week';
+import { levelOf, parentPeriod, type Level } from './period';
+import { ancestors, subtree } from './rollup';
 
 export type Priority = 'High' | 'Medium' | 'Low';
 export interface Task {
@@ -181,45 +183,111 @@ export interface Goal {
   name: string;
   color: number;
   workspace_id: string;
+  level: Level;
+  /** '2027', '2027-Q1' or '2027-03'. */
+  period: string;
+  parent_id: string | null;
+  notes: string;
+  position: number;
   archived_at: string | null;
+  /** "Grow consulting › 5 new clients": the names from the top of the tree down to this goal. */
+  path: string;
 }
-const GOAL_COLUMNS = 'id, name, color, workspace_id, archived_at';
+const GOAL_COLUMNS = 'id, name, color, workspace_id, level, period, parent_id, notes, position, archived_at';
+const LEVEL_RANK: Record<Level, number> = { year: 0, quarter: 1, month: 2 };
+
+/**
+ * Goals, in a stable order (by period, then level, then position). Reads them all and filters
+ * here: a single user has a few dozen, and the path needs every ancestor.
+ */
 export async function listGoals(withArchived = false, scope: Scope = null): Promise<Goal[]> {
-  const w = ws(scope, 1);
   const { results } = await (await database())
-    .prepare(`SELECT ${GOAL_COLUMNS} FROM goals WHERE ${withArchived ? '1' : 'archived_at IS NULL'}${w.sql} ORDER BY archived_at IS NOT NULL, created_at`)
-    .bind(...w.args)
-    .all<Goal>();
-  return results;
+    .prepare(`SELECT ${GOAL_COLUMNS} FROM goals ORDER BY period, created_at`)
+    .all<Omit<Goal, 'path'>>();
+  const byId = new Map(results.map((g) => [g.id, g]));
+  return results
+    .map((g) => ({ ...g, path: [...ancestors(g.id, byId).reverse(), g].map((x) => x.name).join(' › ') }))
+    .filter((g) => (withArchived || !g.archived_at) && (!scope || g.workspace_id === scope))
+    .sort((a, b) => (a.archived_at ? 1 : 0) - (b.archived_at ? 1 : 0) || a.period.slice(0, 4).localeCompare(b.period.slice(0, 4)) ||
+      LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || a.period.localeCompare(b.period) || a.position - b.position);
 }
 export async function getGoal(id: string): Promise<Goal | null> {
-  return (await database()).prepare(`SELECT ${GOAL_COLUMNS} FROM goals WHERE id = ?`).bind(id).first<Goal>();
+  return (await listGoals(true)).find((g) => g.id === id) ?? null;
 }
-export async function createGoal(name: string, color: number, workspace_id: string = DEFAULT_WORKSPACE): Promise<string> {
+export interface NewGoal {
+  name: string;
+  color: number;
+  workspace_id?: string;
+  period: string;
+  parent_id?: string | null;
+}
+export async function createGoal(input: NewGoal): Promise<string> {
   const id = crypto.randomUUID();
-  await (await database()).prepare('INSERT INTO goals (id, name, color, workspace_id, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, name, color, workspace_id, now()).run();
+  const level = levelOf(input.period) ?? 'year';
+  await (await database())
+    .prepare(
+      `INSERT INTO goals (id, name, color, workspace_id, level, period, parent_id, position, created_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, (SELECT COALESCE(MAX(position), -1) + 1 FROM goals WHERE period = ?6), ?8)`,
+    )
+    .bind(id, input.name, input.color, input.workspace_id ?? DEFAULT_WORKSPACE, level, input.period, input.parent_id ?? null, now())
+    .run();
   return id;
 }
-/** Moving a goal to another workspace takes its tasks along, so a task always sits with its goal. */
-export async function updateGoal(id: string, patch: { name?: string; color?: number; archived?: boolean; workspace_id?: string }): Promise<void> {
+
+export interface GoalPatch {
+  name?: string;
+  color?: number;
+  notes?: string;
+  archived?: boolean;
+  workspace_id?: string;
+  /** Move the goal in time and in the tree. The level follows the period. */
+  placement?: { period: string; parent_id: string | null };
+}
+/**
+ * Moving a goal to another workspace takes everything under it along, tasks included, so a task
+ * always sits with its goal. A new place in time unhooks children that no longer fit under it.
+ */
+export async function updateGoal(id: string, patch: GoalPatch): Promise<void> {
   const d = await database();
-  if (patch.workspace_id !== undefined) {
-    await d.batch([
-      d.prepare('UPDATE goals SET workspace_id = ? WHERE id = ?').bind(patch.workspace_id, id),
-      d.prepare('UPDATE tasks SET workspace_id = ?, updated_at = ? WHERE goal_id = ? AND deleted_at IS NULL').bind(patch.workspace_id, now(), id),
-    ]);
+  const all = await listGoals(true);
+  const me = all.find((g) => g.id === id);
+  if (!me) return;
+  const stmts: D1PreparedStatement[] = [];
+  if (patch.workspace_id !== undefined && patch.workspace_id !== me.workspace_id) {
+    const ids = [...subtree(id, all)];
+    const marks = ids.map(() => '?').join(', ');
+    stmts.push(
+      d.prepare(`UPDATE goals SET workspace_id = ? WHERE id IN (${marks})`).bind(patch.workspace_id, ...ids),
+      d.prepare(`UPDATE tasks SET workspace_id = ?, updated_at = ? WHERE deleted_at IS NULL AND goal_id IN (${marks})`).bind(patch.workspace_id, now(), ...ids),
+    );
+    // A parent in the old workspace can't keep it.
+    const parent = all.find((g) => g.id === (patch.placement?.parent_id ?? me.parent_id));
+    if (parent && parent.workspace_id !== patch.workspace_id) {
+      patch = { ...patch, placement: { period: patch.placement?.period ?? me.period, parent_id: null } };
+    }
   }
-  if (patch.name !== undefined) await d.prepare('UPDATE goals SET name = ? WHERE id = ?').bind(patch.name, id).run();
-  if (patch.color !== undefined) await d.prepare('UPDATE goals SET color = ? WHERE id = ?').bind(patch.color, id).run();
-  if (patch.archived !== undefined) await d.prepare('UPDATE goals SET archived_at = ? WHERE id = ?').bind(patch.archived ? now() : null, id).run();
+  if (patch.placement) {
+    const { period, parent_id } = patch.placement;
+    stmts.push(d.prepare('UPDATE goals SET period = ?, level = ?, parent_id = ? WHERE id = ?').bind(period, levelOf(period) ?? me.level, parent_id, id));
+    for (const c of all.filter((g) => g.parent_id === id && parentPeriod(g.period) !== period)) {
+      stmts.push(d.prepare('UPDATE goals SET parent_id = NULL WHERE id = ?').bind(c.id));
+    }
+  }
+  if (patch.name !== undefined) stmts.push(d.prepare('UPDATE goals SET name = ? WHERE id = ?').bind(patch.name, id));
+  if (patch.color !== undefined) stmts.push(d.prepare('UPDATE goals SET color = ? WHERE id = ?').bind(patch.color, id));
+  if (patch.notes !== undefined) stmts.push(d.prepare('UPDATE goals SET notes = ? WHERE id = ?').bind(patch.notes, id));
+  if (patch.archived !== undefined) stmts.push(d.prepare('UPDATE goals SET archived_at = ? WHERE id = ?').bind(patch.archived ? now() : null, id));
+  if (stmts.length) await d.batch(stmts);
 }
 
-/** Open tasks under a goal, plus the ones finished most recently. */
-export async function goalTasks(id: string): Promise<{ open: Task[]; done: Task[] }> {
+/** Open tasks under some goals (a goal and its subtree), plus the ones finished most recently. */
+export async function goalTasks(ids: string[]): Promise<{ open: Task[]; done: Task[] }> {
+  if (!ids.length) return { open: [], done: [] };
   const d = await database();
+  const marks = ids.map(() => '?').join(', ');
   const [open, done] = await Promise.all([
-    d.prepare(`SELECT ${COLUMNS} FROM tasks WHERE goal_id = ? AND deleted_at IS NULL AND done_at IS NULL`).bind(id).all<Task>(),
-    d.prepare(`SELECT ${COLUMNS} FROM tasks WHERE goal_id = ? AND deleted_at IS NULL AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 30`).bind(id).all<Task>(),
+    d.prepare(`SELECT ${COLUMNS} FROM tasks WHERE goal_id IN (${marks}) AND deleted_at IS NULL AND done_at IS NULL`).bind(...ids).all<Task>(),
+    d.prepare(`SELECT ${COLUMNS} FROM tasks WHERE goal_id IN (${marks}) AND deleted_at IS NULL AND done_at IS NOT NULL ORDER BY done_at DESC LIMIT 30`).bind(...ids).all<Task>(),
   ]);
   return { open: open.results.sort(byUrgency), done: done.results };
 }
@@ -338,11 +406,50 @@ export async function staleTasks(min = 2, scope: Scope = null): Promise<Task[]> 
   return results;
 }
 
+// ---------------------------------------------------------------- weekly priorities
+
+export interface WeekPriority {
+  id: string;
+  week_start: string;
+  title: string;
+  goal_id: string | null;
+  position: number;
+  done_at: string | null;
+}
+export const MAX_PRIORITIES = 5;
+export async function listPriorities(monday: string): Promise<WeekPriority[]> {
+  const { results } = await (await database())
+    .prepare('SELECT id, week_start, title, goal_id, position, done_at FROM week_priorities WHERE week_start = ? ORDER BY position, created_at')
+    .bind(monday)
+    .all<WeekPriority>();
+  return results;
+}
+/** Adds a priority unless the week already has the maximum. Returns false when it is full. */
+export async function addPriority(monday: string, title: string, goal_id: string | null): Promise<boolean> {
+  const d = await database();
+  const r = await d
+    .prepare(
+      `INSERT INTO week_priorities (id, week_start, title, goal_id, position, created_at)
+       SELECT ?1, ?2, ?3, ?4, COALESCE(MAX(position), -1) + 1, ?5 FROM week_priorities WHERE week_start = ?2
+       HAVING COUNT(*) < ?6`,
+    )
+    .bind(crypto.randomUUID(), monday, title, goal_id, now(), MAX_PRIORITIES)
+    .run();
+  return (r.meta.changes ?? 0) > 0;
+}
+export async function setPriorityDone(id: string, done: boolean): Promise<void> {
+  await (await database()).prepare('UPDATE week_priorities SET done_at = ? WHERE id = ?').bind(done ? now() : null, id).run();
+}
+export async function removePriority(id: string): Promise<void> {
+  await (await database()).prepare('DELETE FROM week_priorities WHERE id = ?').bind(id).run();
+}
+
 // ---------------------------------------------------------------- search
 
 export interface SearchQuery {
   q?: string;
-  goal?: string;
+  /** A goal and its subtree. */
+  goals?: string[];
   workspace?: string;
   status?: 'open' | 'done' | '';
   from?: string;
@@ -357,7 +464,7 @@ export async function searchTasks(s: SearchQuery): Promise<Task[]> {
     const like = `%${s.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     args.push(like, like);
   }
-  if (s.goal) { where.push('goal_id = ?'); args.push(s.goal); }
+  if (s.goals?.length) { where.push(`goal_id IN (${s.goals.map(() => '?').join(', ')})`); args.push(...s.goals); }
   if (s.workspace) { where.push('workspace_id = ?'); args.push(s.workspace); }
   if (s.status === 'open') where.push('done_at IS NULL');
   if (s.status === 'done') where.push('done_at IS NOT NULL');

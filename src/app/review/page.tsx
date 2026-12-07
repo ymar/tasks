@@ -4,8 +4,11 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { saveReview } from '../actions';
 import TaskRow from '../task-row';
-import { doneBetween, getWeek, goalCounts, listGoals, listWorkspaces, staleTasks, today, weekTasks, type Task } from '@/lib/db';
+import { doneBetween, getWeek, goalCounts, listGoals, listPriorities, listWorkspaces, staleTasks, today, weekTasks, type Task } from '@/lib/db';
+import { Priorities } from '../priorities';
 import { currentScope } from '@/lib/scope';
+import { periodLabel, periodsOfDay } from '@/lib/period';
+import { rollup, rootOf } from '@/lib/rollup';
 import { addDays, dayLabel, isIsoDay, shortDate } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
 import { goalColor } from '@/lib/goals';
@@ -20,6 +23,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const monday = start && isIsoDay(start) ? mondayOf(start) : addDays(mondayOf(t), -7);
   const sunday = addDays(monday, 6);
   const scope = await currentScope();
+  const prioritiesAll = await listPriorities(monday);
   const [week, done, planned, goalList, counts, stale, wsList] = await Promise.all([
     getWeek(monday), doneBetween(monday, sunday, scope), weekTasks(monday, scope), listGoals(true, scope), goalCounts(), staleTasks(2, scope), listWorkspaces(),
   ]);
@@ -35,14 +39,18 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const left = planned.filter((x) => !x.done_at);
   const doneMinutes = done.reduce((n, x) => n + (x.estimate ?? 0), 0);
   const byGoal = new Map<string, { count: number; minutes: number }>();
+  // Time rolls up the goal tree: each row is a top goal, with what was done under it.
+  const roll = rollup(goalList, done);
   for (const x of done) {
-    const k = x.goal_id ?? '';
+    const k = x.goal_id ? rootOf(x.goal_id, goals)?.id ?? '' : '';
     const v = byGoal.get(k) ?? { count: 0, minutes: 0 };
     v.count += 1;
     v.minutes += x.estimate ?? 0;
     byGoal.set(k, v);
   }
-  const idle = goalList.filter((g) => !g.archived_at && !byGoal.has(g.id));
+  // Goals that should have moved this week: the week's yearly goals and quarterly goals.
+  const p = periodsOfDay(monday);
+  const idle = goalList.filter((g) => !g.archived_at && (g.period === p.year || g.period === p.quarter) && !roll.get(g.id)?.total.count);
   const max = Math.max(1, ...[...byGoal.values()].map((v) => v.minutes || v.count));
   const days = [...new Set(done.map((x) => x.done_day))].sort();
   const isFuture = monday > mondayOf(t);
@@ -61,6 +69,12 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         </nav>
       </div>
       {week.intention && <p className="mt-4 border-l-2 border-border pl-3 italic text-muted-foreground">{week.intention}</p>}
+      {prioritiesAll.length > 0 && (
+        <div className="mt-6">
+          <Priorities monday={monday} mode="review" goals={goalList} tasks={planned}
+            priorities={prioritiesAll.filter((x) => !scope || !x.goal_id || goals.has(x.goal_id))} />
+        </div>
+      )}
 
       <dl className="mt-6 grid grid-cols-3 gap-3">
         {[
@@ -102,9 +116,19 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
               const g = goals.get(id);
               return (
                 <li key={id || 'none'} className="grid grid-cols-[8rem_1fr_auto] items-center gap-3 text-sm">
-                  <span className="truncate">{g ? g.name : <span className="text-muted-foreground">No goal</span>}</span>
+                  <span className="truncate">{g ? <Link href={`/goals/${g.id}`} className="hover:underline">{g.name}</Link> : <span className="text-muted-foreground">No goal</span>}</span>
                   <span className="h-2 overflow-hidden rounded-full bg-muted"><span className={`block h-full ${g ? goalColor(g.color).dot : 'bg-muted-foreground/40'}`} style={{ width: `${((v.minutes || v.count) / max) * 100}%` }} /></span>
                   <span className="text-xs tabular-nums text-muted-foreground">{v.count} · {v.minutes ? formatMinutes(v.minutes) : 'no estimate'}</span>
+                  {g && goalList.filter((c) => c.parent_id === g.id && roll.get(c.id)?.total.count).map((c) => {
+                    const r = roll.get(c.id)!.total;
+                    return (
+                      <span key={c.id} data-sub-goal={c.id} className="col-span-3 flex items-center gap-2 pl-4 text-xs text-muted-foreground">
+                        <span className="w-14 shrink-0">{periodLabel(c.period, false)}</span>
+                        <Link href={`/goals/${c.id}`} className="min-w-0 flex-1 truncate text-foreground hover:underline">{c.name}</Link>
+                        <span className="tabular-nums">{r.count} · {r.minutes ? formatMinutes(r.minutes) : 'no estimate'}</span>
+                      </span>
+                    );
+                  })}
                 </li>
               );
             })}
