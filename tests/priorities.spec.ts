@@ -34,7 +34,8 @@ test('weekly priorities: set on the week board, linked to a goal, seen on Today 
   await expect(page.getByRole('region', { name: 'Priorities this week' }).locator('[data-priority]', { hasText: `Send proposals ${id}` })).toHaveAttribute('data-done', 'true');
 
   await page.goto('/week');
-  await page.getByRole('navigation', { name: 'Weeks' }).getByRole('button', { name: 'Review' }).click();
+  await page.getByRole('button', { name: 'Week options' }).click();
+  await page.getByRole('menuitem', { name: 'Review this week' }).click();
   await expect(page.getByRole('region', { name: 'Priorities this week' }).locator('[data-priority]', { hasText: `Send proposals ${id}` })).toContainText('✓ done');
 });
 
