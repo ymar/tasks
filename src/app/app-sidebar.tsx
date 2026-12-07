@@ -9,6 +9,7 @@ import {
   SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { goalColor } from '@/lib/goals';
+import { WorkspaceSwitcher, type SidebarWorkspace } from './workspace-switcher';
 
 const ITEMS = [
   { view: 'today', label: 'Today', icon: Sun },
@@ -29,10 +30,13 @@ const PLAN = [
 type Counts = { today: number; inbox: number };
 export type SidebarGoal = { id: string; name: string; color: number };
 
-export function AppSidebar({ counts, goals }: { counts: Counts; goals: SidebarGoal[] }) {
+export function AppSidebar({ counts, goals, workspaces, scope }: { counts: Counts; goals: SidebarGoal[]; workspaces: SidebarWorkspace[]; scope: string }) {
   return (
     <Sidebar>
-      <SidebarHeader className="px-4 py-3 text-base font-semibold tracking-tight">Tasks</SidebarHeader>
+      <SidebarHeader className="gap-2 px-4 py-3">
+        <span className="text-base font-semibold tracking-tight">Tasks</span>
+        <WorkspaceSwitcher workspaces={workspaces} current={scope} />
+      </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
           <SidebarGroupLabel>Views</SidebarGroupLabel>

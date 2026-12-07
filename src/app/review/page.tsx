@@ -4,7 +4,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { saveReview } from '../actions';
 import TaskRow from '../task-row';
-import { doneBetween, getWeek, goalCounts, listGoals, staleTasks, today, weekTasks } from '@/lib/db';
+import { doneBetween, getWeek, goalCounts, listGoals, listWorkspaces, staleTasks, today, weekTasks, type Task } from '@/lib/db';
+import { currentScope } from '@/lib/scope';
 import { addDays, dayLabel, isIsoDay, shortDate } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
 import { goalColor } from '@/lib/goals';
@@ -18,10 +19,19 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   // By default: last week, the one a Monday review looks back on.
   const monday = start && isIsoDay(start) ? mondayOf(start) : addDays(mondayOf(t), -7);
   const sunday = addDays(monday, 6);
-  const [week, done, planned, goalList, counts, stale] = await Promise.all([
-    getWeek(monday), doneBetween(monday, sunday), weekTasks(monday), listGoals(true), goalCounts(), staleTasks(),
+  const scope = await currentScope();
+  const [week, done, planned, goalList, counts, stale, wsList] = await Promise.all([
+    getWeek(monday), doneBetween(monday, sunday, scope), weekTasks(monday, scope), listGoals(true, scope), goalCounts(), staleTasks(2, scope), listWorkspaces(),
   ]);
   const goals = new Map(goalList.map((g) => [g.id, g]));
+  const workspaces = new Map(wsList.map((w) => [w.id, w]));
+  const row = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} workspace={scope ? undefined : workspaces.get(x.workspace_id)} />;
+  // Under "All workspaces": how the finished work splits between them.
+  const byWs = wsList.map((w) => {
+    const rows = done.filter((x) => x.workspace_id === w.id);
+    return { w, count: rows.length, minutes: rows.reduce((n, x) => n + (x.estimate ?? 0), 0) };
+  }).filter((v) => v.count > 0);
+  const wsTotal = byWs.reduce((n, v) => n + (v.minutes || v.count), 0);
   const left = planned.filter((x) => !x.done_at);
   const doneMinutes = done.reduce((n, x) => n + (x.estimate ?? 0), 0);
   const byGoal = new Map<string, { count: number; minutes: number }>();
@@ -67,6 +77,23 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
 
       {isFuture && <p className="mt-6 text-sm text-muted-foreground">This week hasn&apos;t happened yet.</p>}
 
+      {!scope && byWs.length > 1 && (
+        <section aria-label="By workspace" className="mt-8">
+          <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">By workspace</h2>
+          <div className="flex h-3 overflow-hidden rounded-full bg-muted" role="img" aria-label="Share of finished work per workspace">
+            {byWs.map((v) => <div key={v.w.id} className={goalColor(v.w.color).dot} style={{ width: `${((v.minutes || v.count) / wsTotal) * 100}%` }} />)}
+          </div>
+          <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            {byWs.map((v) => (
+              <li key={v.w.id} className="flex items-center gap-1.5">
+                <span className={`h-2 w-2 rounded-full ${goalColor(v.w.color).dot}`} aria-hidden="true" />
+                <span className="text-foreground">{v.w.name}</span> {v.count} done{v.minutes ? ` · ${formatMinutes(v.minutes)}` : ''}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {byGoal.size > 0 && (
         <section aria-label="Where the time went" className="mt-8">
           <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Where the time went</h2>
@@ -99,7 +126,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
       {left.length > 0 && (
         <section aria-label="Still open" className="mt-8">
           <h2 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Still open from this week</h2>
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{left.map((x) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} />)}</ul>
+          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{left.map(row)}</ul>
         </section>
       )}
 
@@ -107,7 +134,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         <section aria-label="Keep pushing" className="mt-8">
           <h2 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">You keep pushing these</h2>
           <p className="mb-2 text-sm text-muted-foreground">Do it, give it a day, send it to someday, or delete it.</p>
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{stale.map((x) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} />)}</ul>
+          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{stale.map(row)}</ul>
         </section>
       )}
 
@@ -118,7 +145,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
             <div key={d} className="mb-3">
               <h3 className="mb-1 text-xs text-muted-foreground">{dayLabel(d)}</h3>
               <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                {done.filter((x) => x.done_day === d).map((x) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} />)}
+                {done.filter((x) => x.done_day === d).map(row)}
               </ul>
             </div>
           ))}

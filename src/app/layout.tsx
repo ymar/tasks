@@ -6,7 +6,8 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/s
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Separator } from '@/components/ui/separator';
 import { AppSidebar } from './app-sidebar';
-import { counts, listGoals } from '@/lib/db';
+import { counts, listGoals, listWorkspaces } from '@/lib/db';
+import { currentScope } from '@/lib/scope';
 import { CommandPalette } from './command-palette';
 
 const geist = Geist({ subsets: ['latin'], variable: '--font-sans' });
@@ -20,20 +21,22 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 export const dynamic = 'force-dynamic';
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const [n, goalRows] = await Promise.all([counts(), listGoals()]);
+  const scope = await currentScope();
+  const [n, goalRows, wsRows] = await Promise.all([counts(scope), listGoals(false, scope), listWorkspaces()]);
   const goals = goalRows.map(({ id, name, color }) => ({ id, name, color }));
+  const workspaces = wsRows.map(({ id, name }) => ({ id, name }));
   return (
     <html lang="en" className={cn('font-sans', geist.variable)}>
       <body className="min-h-screen font-sans antialiased">
         <TooltipProvider>
           <SidebarProvider>
-            <AppSidebar counts={n} goals={goals} />
+            <AppSidebar counts={n} goals={goals} workspaces={workspaces} scope={scope ?? 'all'} />
             <SidebarInset>
               <header className="flex h-12 items-center gap-2 border-b px-4">
                 <SidebarTrigger aria-label="Toggle sidebar" />
                 <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-auto" />
                 <span className="text-sm text-muted-foreground">Tasks</span>
-                <CommandPalette goals={goals} />
+                <CommandPalette goals={goals} workspaces={workspaces} />
               </header>
               <main id="main" className="mx-auto w-full max-w-2xl px-4 pb-24 pt-8 md:pt-12 has-[[data-wide]]:max-w-6xl">{children}</main>
             </SidebarInset>

@@ -1,18 +1,20 @@
 import Link from 'next/link';
 import { toggleDone } from './actions';
 import { MoveMenu } from './move-menu';
-import type { Goal, Task } from '@/lib/db';
+import type { Goal, Task, Workspace } from '@/lib/db';
 import { goalColor } from '@/lib/goals';
 import { formatMinutes } from '@/lib/duration';
 import { shortDate } from '@/lib/format';
 
 const PRIO = { High: '!!!', Medium: '!!', Low: '!' } as const;
 
-export default function TaskRow({ task: t, today, goal, days, compact }: {
+export default function TaskRow({ task: t, today, goal, workspace, days, compact }: {
   task: Task;
   today: string;
   /** The goal this task serves, when it has one. */
   goal?: Goal;
+  /** Its workspace, passed only when the page shows all of them. */
+  workspace?: Workspace;
   /** Extra "move to" days for the menu, e.g. the days of the week on the planner. */
   days?: [string, string][];
   /** Week board: hide the planned date (the column says it). */
@@ -35,6 +37,11 @@ export default function TaskRow({ task: t, today, goal, days, compact }: {
         {t.title}
       </Link>
       <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+        {workspace && (
+          <span data-workspace={workspace.id} title={`Workspace: ${workspace.name}`} className={`rounded px-1.5 py-px text-[11px] font-medium ${goalColor(workspace.color).soft} ${goalColor(workspace.color).text}`}>
+            {compact ? workspace.name.slice(0, 1) : workspace.name}
+          </span>
+        )}
         {goal && (
           <Link href={`/goals/${goal.id}`} title={`Goal: ${goal.name}`} aria-label={`Goal: ${goal.name}`} className="flex max-w-28 items-center gap-1 hover:underline">
             <span className={`h-2 w-2 shrink-0 rounded-full ${goalColor(goal.color).dot}`} aria-hidden="true" />

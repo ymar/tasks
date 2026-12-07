@@ -2,7 +2,8 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addGoal } from '../actions';
-import { doneBetween, goalCounts, listGoals, today, weekTasks } from '@/lib/db';
+import { doneBetween, goalCounts, listGoals, listWorkspaces, today, weekTasks } from '@/lib/db';
+import { currentScope } from '@/lib/scope';
 import { addDays, shortDate } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
 import { goalColor } from '@/lib/goals';
@@ -13,7 +14,12 @@ export const dynamic = 'force-dynamic';
 export default async function GoalsPage() {
   const t = await today();
   const monday = mondayOf(t);
-  const [goals, counts, done, planned] = await Promise.all([listGoals(true), goalCounts(), doneBetween(monday, addDays(monday, 6)), weekTasks(monday)]);
+  const scope = await currentScope();
+  const [goals, counts, done, planned, wsList] = await Promise.all([
+    listGoals(true, scope), goalCounts(), doneBetween(monday, addDays(monday, 6), scope), weekTasks(monday, scope), listWorkspaces(),
+  ]);
+  const workspaces = new Map(wsList.map((w) => [w.id, w]));
+  const here = scope ? workspaces.get(scope) : undefined;
   const active = goals.filter((g) => !g.archived_at);
   const archived = goals.filter((g) => g.archived_at);
 
@@ -25,11 +31,16 @@ export default async function GoalsPage() {
 
   return (
     <>
-      <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Goals</h1>
+      <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Goals{here && <span className="font-normal text-muted-foreground"> · {here.name}</span>}</h1>
       <p className="mt-2 text-sm text-muted-foreground">Link tasks to a goal on the task page, or type <code className="rounded bg-muted px-1">#goal</code> in a new task.</p>
 
       <form action={addGoal} className="mt-6 flex gap-2">
         <Input name="name" required autoComplete="off" maxLength={120} aria-label="New goal" placeholder="New goal…" className="h-9 min-w-0 flex-1" />
+        {!scope && (
+          <select name="workspace_id" aria-label="Workspace of the goal to add" defaultValue={wsList[0]?.id} className="h-9 rounded-lg border border-input bg-transparent px-2.5 text-sm">
+            {wsList.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+          </select>
+        )}
         <Button type="submit" size="lg">Add</Button>
       </form>
 
@@ -45,6 +56,7 @@ export default async function GoalsPage() {
               <li key={g.id} data-goal={g.id} className="flex items-center gap-3 px-3.5 py-3">
                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${goalColor(g.color).dot}`} aria-hidden="true" />
                 <Link href={`/goals/${g.id}`} className="min-w-0 flex-1 truncate text-[15px] font-medium hover:underline">{g.name}</Link>
+                {!scope && <span className="shrink-0 text-xs text-muted-foreground">{workspaces.get(g.workspace_id)?.name}</span>}
                 <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
                   {mins > 0 && <span className="tabular-nums" title="Finished this week (estimates)">{formatMinutes(mins)} this week</span>}
                   {!onWeek && !mins && <span className="text-amber-600">nothing this week</span>}
