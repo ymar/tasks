@@ -49,7 +49,7 @@ test('goals: a Work goal takes its tasks along, and moving it moves them', async
   const id = uid();
   await page.goto('/goals');
   await page.getByLabel('Workspace of the goal to add').selectOption({ label: 'Work' });
-  await page.getByLabel('New yearly goal', { exact: false }).fill(`Launch ${id}`);
+  await page.getByLabel('New goal').fill(`Launch ${id}`);
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-goal]', { hasText: `Launch ${id}` })).toContainText('Work');
 
@@ -60,10 +60,7 @@ test('goals: a Work goal takes its tasks along, and moving it moves them', async
   // Move the goal to Personal: the task follows.
   await row(page, `Write brief ${id}`).getByRole('link', { name: `Goal: Launch ${id}` }).click();
   await page.getByLabel('Goal workspace').selectOption({ label: 'Personal' });
-  await Promise.all([
-    page.waitForResponse((r) => r.request().method() === 'POST'),
-    page.getByRole('button', { name: 'Save', exact: true }).click(),
-  ]);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await page.goto('/?view=today');
   await expect(row(page, `Write brief ${id}`).locator('[data-workspace="personal"]')).toBeVisible();
 });

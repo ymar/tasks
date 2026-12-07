@@ -6,8 +6,7 @@ import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/s
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Separator } from '@/components/ui/separator';
 import { AppSidebar } from './app-sidebar';
-import { counts, listGoals, listWorkspaces, today } from '@/lib/db';
-import { planningYear } from '@/lib/period';
+import { counts, listGoals, listWorkspaces } from '@/lib/db';
 import { currentScope } from '@/lib/scope';
 import { CommandPalette } from './command-palette';
 import { ThemeToggle } from './theme-toggle';
@@ -26,9 +25,7 @@ export const dynamic = 'force-dynamic';
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const [scope, theme] = await Promise.all([currentScope(), currentTheme()]);
   const [n, goalRows, wsRows] = await Promise.all([counts(scope), listGoals(false, scope), listWorkspaces()]);
-  // The sidebar lists this planning year's yearly goals; the palette can jump to any goal.
-  const year = planningYear(await today());
-  const goals = goalRows.map(({ id, name, color, level, period }) => ({ id, name, color, top: level === 'year' && period === year }));
+  const goals = goalRows.map(({ id, name, color }) => ({ id, name, color }));
   const workspaces = wsRows.map(({ id, name }) => ({ id, name }));
   return (
     <html lang="en" className={cn('font-sans', geist.variable, theme !== 'system' && theme)} suppressHydrationWarning>

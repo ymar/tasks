@@ -5,8 +5,6 @@ import { addTask, rollOverWeek, saveDayHours, saveIntention, wrapUp } from '../a
 import TaskRow from '../task-row';
 import { carriedInto, dayHours, getWeek, listGoals, listTasks, listWorkspaces, today, weekTasks, type Task } from '@/lib/db';
 import { currentScope } from '@/lib/scope';
-import { periodsOfDay } from '@/lib/period';
-import { subtree } from '@/lib/rollup';
 import { addDays, isIsoDay, shortDate } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
 import { goalColor } from '@/lib/goals';
@@ -34,13 +32,7 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
   const moveDays: [string, string][] = cols.map((c) => [c.from, c.label]);
   const planned = (x: Task) => x.date ?? x.deadline ?? '';
   const isCurrent = monday === thisMonday;
-  // The week's yearly and quarterly goals with nothing under them on the board.
-  const p = periodsOfDay(monday);
-  const idle = goalList.filter((g) => {
-    if (g.archived_at || (scope && g.workspace_id !== scope) || (g.period !== p.year && g.period !== p.quarter)) return false;
-    const ids = subtree(g.id, goalList);
-    return !tasks.some((x) => x.goal_id && ids.has(x.goal_id));
-  });
+  const idle = goalList.filter((g) => !g.archived_at && (!scope || g.workspace_id === scope) && !tasks.some((x) => x.goal_id === g.id));
 
   const row = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} workspace={scope ? undefined : workspaces.get(x.workspace_id)} days={moveDays} compact />;
 

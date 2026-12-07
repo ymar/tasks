@@ -2,94 +2,40 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addGoal } from '../actions';
-import { doneBetween, goalCounts, listGoals, listWorkspaces, today, weekTasks, type Goal } from '@/lib/db';
+import { doneBetween, goalCounts, listGoals, listWorkspaces, today, weekTasks } from '@/lib/db';
+import { currentScope } from '@/lib/scope';
 import { addDays, shortDate } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
 import { goalColor } from '@/lib/goals';
-import { childPeriods, periodLabel, periodsOfDay, planningYear, yearOf } from '@/lib/period';
-import { rollup, subtree } from '@/lib/rollup';
-import { currentScope } from '@/lib/scope';
 import { localDate, mondayOf } from '@/lib/week';
 
 export const dynamic = 'force-dynamic';
 
-const ERRORS: Record<string, string> = {
-  period: 'Pick when the goal is for.',
-  parent: 'That goal can’t go there: a quarterly goal sits under a yearly goal of the same year, a milestone under a quarterly goal of its quarter.',
-};
-
-export default async function GoalsPage({ searchParams }: { searchParams: Promise<{ year?: string; error?: string }> }) {
-  const p = await searchParams;
+export default async function GoalsPage() {
   const t = await today();
-  const year = p.year && /^\d{4}$/.test(p.year) ? p.year : planningYear(t);
   const monday = mondayOf(t);
   const scope = await currentScope();
-  const [all, counts, done, planned, wsList] = await Promise.all([
+  const [goals, counts, done, planned, wsList] = await Promise.all([
     listGoals(true, scope), goalCounts(), doneBetween(monday, addDays(monday, 6), scope), weekTasks(monday, scope), listWorkspaces(),
   ]);
   const workspaces = new Map(wsList.map((w) => [w.id, w]));
   const here = scope ? workspaces.get(scope) : undefined;
-  const goals = all.filter((g) => yearOf(g.period) === year);
   const active = goals.filter((g) => !g.archived_at);
   const archived = goals.filter((g) => g.archived_at);
-  const roots = active.filter((g) => g.level === 'year');
-  const loose = active.filter((g) => g.level !== 'year' && !active.some((x) => x.id === g.parent_id));
-  const kids = (g: Goal) => active.filter((x) => x.parent_id === g.id);
 
-  // This week's finished time, rolled up the tree, and what's open under each goal.
-  const week = rollup(all, done);
-  const openUnder = (g: Goal) => [...subtree(g.id, all)].reduce((n, id) => n + (counts.get(id)?.open ?? 0), 0);
-  const plannedUnder = (g: Goal) => { const ids = subtree(g.id, all); return planned.some((x) => x.goal_id && ids.has(x.goal_id) && !x.done_at); };
-  const nowQ = periodsOfDay(t).quarter;
-  const total = done.reduce((n, x) => n + (x.estimate ?? 0), 0);
-  const unlinked = done.filter((x) => !x.goal_id).reduce((n, x) => n + (x.estimate ?? 0), 0);
-  const thisYear = year === yearOf(t);
-
-  const stats = (g: Goal) => {
-    const mins = week.get(g.id)?.total.minutes ?? 0;
-    const last = counts.get(g.id)?.last_done;
-    return (
-      <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-        {!scope && <span>{workspaces.get(g.workspace_id)?.name}</span>}
-        {mins > 0 && <span className="tabular-nums" title="Finished this week, including everything under it (estimates)">{formatMinutes(mins)} this week</span>}
-        {thisYear && !mins && !plannedUnder(g) && <span className="text-amber-600">nothing this week</span>}
-        <span className="tabular-nums">{openUnder(g)} open</span>
-        {last && <span className="hidden sm:inline" title="Last finished">last {shortDate(localDate(last, undefined))}</span>}
-      </span>
-    );
-  };
-  const line = (g: Goal, depth: number, label?: string) => (
-    <li key={g.id} data-goal={g.id} data-level={g.level} className="flex items-center gap-3 py-2.5 pr-3.5" style={{ paddingLeft: `${0.875 + depth * 1.5}rem` }}>
-      <span className={`shrink-0 rounded-full ${goalColor(g.color).dot} ${depth ? 'h-2 w-2' : 'h-2.5 w-2.5'}`} aria-hidden="true" />
-      {label && <span className="w-16 shrink-0 text-xs text-muted-foreground">{label}</span>}
-      <Link href={`/goals/${g.id}`} className={`min-w-0 flex-1 truncate hover:underline ${depth ? 'text-sm' : 'text-[15px] font-medium'}`}>{g.name}</Link>
-      {stats(g)}
-    </li>
-  );
-  const branch = (g: Goal, depth: number): React.ReactNode[] => [
-    line(g, depth, g.level === 'year' ? undefined : periodLabel(g.period, false)),
-    ...kids(g).flatMap((k) => branch(k, depth + 1)),
-  ];
+  // Where this week's finished time went.
+  const spent = new Map<string, number>();
+  for (const x of done) spent.set(x.goal_id ?? '', (spent.get(x.goal_id ?? '') ?? 0) + (x.estimate ?? 0));
+  const total = [...spent.values()].reduce((a, b) => a + b, 0);
+  const unlinked = spent.get('') ?? 0;
 
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Goals {year}{here && <span className="font-normal text-muted-foreground"> · {here.name}</span>}</h1>
-        <nav aria-label="Years" className="flex items-center gap-1">
-          <Button variant="ghost" size="sm" nativeButton={false} render={<Link href={`/goals?year=${Number(year) - 1}`} />}>← {Number(year) - 1}</Button>
-          <Button variant="ghost" size="sm" nativeButton={false} render={<Link href={`/goals?year=${Number(year) + 1}`} />}>{Number(year) + 1} →</Button>
-        </nav>
-      </div>
-      <p className="mt-2 text-sm text-muted-foreground">
-        A few yearly goals, each broken into quarterly goals you can measure. Add milestones on a quarterly goal&apos;s page when it needs checkpoints.
-        Link tasks on the task page, or type <code className="rounded bg-muted px-1">#goal</code> in a new task.
-      </p>
-      {p.error && ERRORS[p.error] && <p role="alert" className="mt-3 text-sm text-destructive">{ERRORS[p.error]}</p>}
+      <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Goals{here && <span className="font-normal text-muted-foreground"> · {here.name}</span>}</h1>
+      <p className="mt-2 text-sm text-muted-foreground">Link tasks to a goal on the task page, or type <code className="rounded bg-muted px-1">#goal</code> in a new task.</p>
 
       <form action={addGoal} className="mt-6 flex gap-2">
-        <input type="hidden" name="period" value={year} />
-        <input type="hidden" name="back" value={`/goals?year=${year}`} />
-        <Input name="name" required autoComplete="off" maxLength={120} aria-label={`New yearly goal for ${year}`} placeholder={`New yearly goal for ${year}…`} className="h-9 min-w-0 flex-1" />
+        <Input name="name" required autoComplete="off" maxLength={120} aria-label="New goal" placeholder="New goal…" className="h-9 min-w-0 flex-1" />
         {!scope && (
           <select name="workspace_id" aria-label="Workspace of the goal to add" defaultValue={wsList[0]?.id} className="h-9 rounded-lg border border-input bg-transparent px-2.5 text-sm">
             {wsList.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
@@ -97,46 +43,38 @@ export default async function GoalsPage({ searchParams }: { searchParams: Promis
         )}
         <Button type="submit" size="lg">Add</Button>
       </form>
-      {roots.length > 5 && <p className="mt-2 text-sm text-amber-700">{roots.length} yearly goals. Three to five is what you can really steer by.</p>}
 
-      {roots.length === 0 && loose.length === 0 ? (
-        <p className="mt-8 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">
-          No goals for {year} yet. Start with three to five outcomes you want by the end of the year, like “5 consulting clients”, not activities like “do marketing”.
-        </p>
+      {active.length === 0 ? (
+        <p className="mt-8 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">No goals yet. A goal is something your tasks serve: a launch, hiring, health.</p>
       ) : (
-        <div className="mt-6 space-y-4">
-          {roots.map((g) => (
-            <section key={g.id} aria-label={g.name} className="overflow-hidden rounded-xl border border-border bg-card">
-              <ul className="divide-y divide-border">{branch(g, 0)}</ul>
-              <details className="border-t border-border px-3.5 py-2">
-                <summary className="cursor-pointer text-xs text-muted-foreground">Add a quarterly goal</summary>
-                <form action={addGoal} className="mt-2 flex flex-wrap gap-2">
-                  <input type="hidden" name="parent_id" value={g.id} />
-                  <input type="hidden" name="back" value={`/goals?year=${year}`} />
-                  <select name="period" aria-label={`Quarter for a new goal under ${g.name}`} defaultValue={childPeriods(year).includes(nowQ) ? nowQ : `${year}-Q1`} className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm">
-                    {childPeriods(year).map((q) => <option key={q} value={q}>{periodLabel(q, false)}</option>)}
-                  </select>
-                  <Input name="name" required autoComplete="off" maxLength={120} aria-label={`New quarterly goal under ${g.name}`} placeholder="Something you can measure, like “2 new clients signed”" className="h-8 min-w-0 flex-1" />
-                  <Button type="submit" size="sm" variant="outline">Add</Button>
-                </form>
-              </details>
-            </section>
-          ))}
-          {loose.length > 0 && (
-            <section aria-label="Not under a yearly goal" className="overflow-hidden rounded-xl border border-dashed border-border">
-              <h2 className="px-3.5 pt-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">Not under a yearly goal</h2>
-              <ul className="divide-y divide-border">{loose.flatMap((g) => branch(g, 0))}</ul>
-            </section>
-          )}
-        </div>
+        <ul className="mt-6 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+          {active.map((g) => {
+            const c = counts.get(g.id);
+            const mins = spent.get(g.id) ?? 0;
+            const onWeek = planned.some((x) => x.goal_id === g.id && !x.done_at);
+            return (
+              <li key={g.id} data-goal={g.id} className="flex items-center gap-3 px-3.5 py-3">
+                <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${goalColor(g.color).dot}`} aria-hidden="true" />
+                <Link href={`/goals/${g.id}`} className="min-w-0 flex-1 truncate text-[15px] font-medium hover:underline">{g.name}</Link>
+                {!scope && <span className="shrink-0 text-xs text-muted-foreground">{workspaces.get(g.workspace_id)?.name}</span>}
+                <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+                  {mins > 0 && <span className="tabular-nums" title="Finished this week (estimates)">{formatMinutes(mins)} this week</span>}
+                  {!onWeek && !mins && <span className="text-amber-600">nothing this week</span>}
+                  <span className="tabular-nums">{c?.open ?? 0} open</span>
+                  {c?.last_done && <span className="hidden sm:inline" title="Last finished">last {shortDate(localDate(c.last_done, undefined))}</span>}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
       )}
 
-      {thisYear && total > 0 && (
+      {total > 0 && (
         <section aria-label="This week by goal" className="mt-8">
-          <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Finished this week, by yearly goal</h2>
-          <div className="flex h-3 overflow-hidden rounded-full bg-muted" role="img" aria-label="Share of finished time per yearly goal">
-            {roots.filter((g) => week.get(g.id)?.total.minutes).map((g) => (
-              <div key={g.id} className={goalColor(g.color).dot} style={{ width: `${((week.get(g.id)?.total.minutes ?? 0) / total) * 100}%` }} title={`${g.name}: ${formatMinutes(week.get(g.id)?.total.minutes ?? 0)}`} />
+          <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Finished this week, by goal</h2>
+          <div className="flex h-3 overflow-hidden rounded-full bg-muted" role="img" aria-label="Share of finished time per goal">
+            {active.filter((g) => spent.get(g.id)).map((g) => (
+              <div key={g.id} className={goalColor(g.color).dot} style={{ width: `${((spent.get(g.id) ?? 0) / total) * 100}%` }} title={`${g.name}: ${formatMinutes(spent.get(g.id) ?? 0)}`} />
             ))}
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -149,7 +87,7 @@ export default async function GoalsPage({ searchParams }: { searchParams: Promis
         <details className="mt-8">
           <summary className="cursor-pointer text-sm text-muted-foreground">Archived goals ({archived.length})</summary>
           <ul className="mt-2 space-y-1 text-sm">
-            {archived.map((g) => <li key={g.id}><Link href={`/goals/${g.id}`} className="text-muted-foreground hover:underline">{g.path}</Link></li>)}
+            {archived.map((g) => <li key={g.id}><Link href={`/goals/${g.id}`} className="text-muted-foreground hover:underline">{g.name}</Link></li>)}
           </ul>
         </details>
       )}

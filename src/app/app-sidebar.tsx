@@ -28,7 +28,7 @@ const PLAN = [
 ] as const;
 
 type Counts = { today: number; inbox: number };
-export type SidebarGoal = { id: string; name: string; color: number; top?: boolean };
+export type SidebarGoal = { id: string; name: string; color: number };
 
 export function AppSidebar({ counts, goals, workspaces, scope }: { counts: Counts; goals: SidebarGoal[]; workspaces: SidebarWorkspace[]; scope: string }) {
   return (
@@ -50,11 +50,11 @@ export function AppSidebar({ counts, goals, workspaces, scope }: { counts: Count
             <PlanItems />
           </SidebarGroupContent>
         </SidebarGroup>
-        {goals.some((g) => g.top) && (
+        {goals.length > 0 && (
           <SidebarGroup>
             <SidebarGroupLabel>Goals</SidebarGroupLabel>
             <SidebarGroupContent>
-              <GoalItems goals={goals.filter((g) => g.top)} />
+              <GoalItems goals={goals} />
             </SidebarGroupContent>
           </SidebarGroup>
         )}

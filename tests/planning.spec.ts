@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
 test('goals: create one, link a task with #tag, see it on the goal page and in the sidebar', async ({ page }) => {
   const id = uid();
   await page.goto('/goals');
-  await page.getByLabel('New yearly goal', { exact: false }).fill(`Hiring ${id}`);
+  await page.getByLabel('New goal').fill(`Hiring ${id}`);
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-goal]', { hasText: `Hiring ${id}` })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Goals' }).getByRole('link', { name: `Hiring ${id}` })).toBeVisible();
