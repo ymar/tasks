@@ -14,6 +14,7 @@ import {
   getWeek,
   goalCounts,
   listGoals,
+  listPriorities,
   listTasks,
   listWorkspaces,
   removeTask,
@@ -27,6 +28,7 @@ import {
   type Task,
   type TaskPatch,
 } from './db';
+import { subtree } from './rollup';
 import { REPEATS } from './task-logic';
 import { mondayOf, weekRange } from './week';
 
@@ -51,7 +53,7 @@ function shape(t: Task, goals: Map<string, Goal>) {
     deadline: t.deadline,
     estimate_minutes: t.estimate,
     repeat: t.repeat,
-    goal: t.goal_id ? { id: t.goal_id, name: goals.get(t.goal_id)?.name ?? null } : null,
+    goal: t.goal_id ? { id: t.goal_id, name: goals.get(t.goal_id)?.path ?? null } : null,
     workspace: t.workspace_id,
     done_at: t.done_at,
     ...(t.carries ? { carried: t.carries } : {}),
@@ -129,7 +131,7 @@ export function buildMcpServer(): McpServer {
       description: 'Search titles and notes, newest touched first (max 100). Date filters match the planned day, or the day it was done.',
       inputSchema: {
         query: z.string().optional(),
-        goal_id: z.string().optional(),
+        goal_id: z.string().optional().describe('A goal and everything under it'),
         workspace: WORKSPACE.optional(),
         status: z.enum(['open', 'done']).optional(),
         from: DATE.optional(),
@@ -139,10 +141,9 @@ export function buildMcpServer(): McpServer {
     },
     (a) =>
       run(async () => {
-        const [tasks, goals] = await Promise.all([
-          searchTasks({ q: a.query, goal: a.goal_id, workspace: a.workspace, status: a.status ?? '', from: a.from, to: a.to }),
-          goalMap(),
-        ]);
+        const goals = await goalMap();
+        const under = a.goal_id ? [...subtree(a.goal_id, [...goals.values()])] : undefined;
+        const tasks = await searchTasks({ q: a.query, goals: under, workspace: a.workspace, status: a.status ?? '', from: a.from, to: a.to });
         return { today: await today(), tasks: tasks.map((t) => shape(t, goals)) };
       }),
   );
@@ -239,7 +240,8 @@ export function buildMcpServer(): McpServer {
     'list_goals',
     {
       title: 'List goals',
-      description: 'Goals with their open task count and when something under them was last finished.',
+      description:
+        'Goals as a tree: year goals, quarterly goals under them, monthly milestones under those (parent_id links them; path names the chain). With open task count and when a task under it was last finished.',
       inputSchema: { workspace: WORKSPACE.optional(), include_archived: z.boolean().default(false) },
       annotations: { readOnlyHint: true },
     },
@@ -249,6 +251,11 @@ export function buildMcpServer(): McpServer {
         return goals.map((g) => ({
           id: g.id,
           name: g.name,
+          level: g.level,
+          period: g.period,
+          parent_id: g.parent_id,
+          path: g.path,
+          ...(g.notes ? { notes: g.notes } : {}),
           workspace: g.workspace_id,
           archived: !!g.archived_at,
           open_tasks: counts.get(g.id)?.open ?? 0,
@@ -268,7 +275,7 @@ export function buildMcpServer(): McpServer {
     {
       title: 'Get a week plan',
       description:
-        "A week (Monday to Sunday): its intention and review notes, every task planned or due in it (open and done), and open tasks from earlier weeks that roll into it. Defaults to this week.",
+        "A week (Monday to Sunday): its intention, weekly priorities and review notes, every task planned or due in it (open and done), and open tasks from earlier weeks that roll into it. Defaults to this week.",
       inputSchema: { date: DATE.optional().describe('Any day in the week'), workspace: WORKSPACE.optional() },
       annotations: { readOnlyHint: true },
     },
@@ -277,10 +284,11 @@ export function buildMcpServer(): McpServer {
         const t = await today();
         const monday = mondayOf(date ?? t);
         const scope = workspace ?? null;
-        const [week, tasks, carried, goals, hours] = await Promise.all([getWeek(monday), weekTasks(monday, scope), carriedInto(monday, scope), goalMap(), dayHours()]);
+        const [week, tasks, carried, goals, hours, priorities] = await Promise.all([getWeek(monday), weekTasks(monday, scope), carriedInto(monday, scope), goalMap(), dayHours(), listPriorities(monday)]);
         return {
           today: t,
           week: { start: monday, range: weekRange(monday), intention: week.intention, review_notes: week.review_notes, reviewed: !!week.reviewed_at },
+          priorities: priorities.map((p) => ({ id: p.id, title: p.title, goal: p.goal_id ? (goals.get(p.goal_id)?.path ?? p.goal_id) : null, done: !!p.done_at })),
           day_capacity_hours: hours,
           tasks: tasks.map((x) => shape(x, goals)),
           carried_in: carried.map((x) => shape(x, goals)),
