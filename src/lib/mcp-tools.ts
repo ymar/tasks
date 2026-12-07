@@ -1,0 +1,309 @@
+/**
+ * The MCP server's tools: what Claude (or any MCP client) can do with the tasks app.
+ * Each call reads and writes the same D1 data as the pages, through src/lib/db.ts.
+ */
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import {
+  VIEWS,
+  carriedInto,
+  createTask,
+  dayHours,
+  getGoal,
+  getTask,
+  getWeek,
+  goalCounts,
+  listGoals,
+  listTasks,
+  listWorkspaces,
+  removeTask,
+  saveWeek,
+  searchTasks,
+  setDone,
+  today,
+  updateTask,
+  weekTasks,
+  type Goal,
+  type Task,
+  type TaskPatch,
+} from './db';
+import { REPEATS } from './task-logic';
+import { mondayOf, weekRange } from './week';
+
+const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+const TIME = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24h)');
+const PRIORITY = z.enum(['High', 'Medium', 'Low']);
+// "Chosen days" needs a weekday list the app doesn't expose here yet.
+const REPEAT = z.enum(REPEATS.filter((r) => r !== 'Chosen days') as [string, ...string[]]);
+const WORKSPACE = z.string().describe('Workspace id from list_workspaces, e.g. "personal" or "work"');
+
+class ToolError extends Error {}
+
+/** A task as Claude sees it: goal and workspace by name too, estimate in minutes. */
+function shape(t: Task, goals: Map<string, Goal>) {
+  return {
+    id: t.id,
+    title: t.title,
+    ...(t.notes ? { notes: t.notes } : {}),
+    priority: t.priority,
+    date: t.date,
+    time: t.time,
+    deadline: t.deadline,
+    estimate_minutes: t.estimate,
+    repeat: t.repeat,
+    goal: t.goal_id ? { id: t.goal_id, name: goals.get(t.goal_id)?.name ?? null } : null,
+    workspace: t.workspace_id,
+    done_at: t.done_at,
+    ...(t.carries ? { carried: t.carries } : {}),
+  };
+}
+async function goalMap() {
+  return new Map((await listGoals(true)).map((g) => [g.id, g]));
+}
+const result = (data: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(data, null, 1) }] });
+const failure = (message: string) => ({ content: [{ type: 'text' as const, text: message }], isError: true });
+
+/** Run a tool body; input problems come back as a tool error the model can read and fix. */
+async function run(body: () => Promise<unknown>) {
+  try {
+    return result(await body());
+  } catch (e) {
+    if (e instanceof ToolError) return failure(e.message);
+    throw e;
+  }
+}
+
+async function checkRefs(input: { goal_id?: string | null; workspace?: string }) {
+  if (input.workspace !== undefined && !(await listWorkspaces()).some((w) => w.id === input.workspace)) {
+    throw new ToolError(`Unknown workspace "${input.workspace}". Call list_workspaces for the ids.`);
+  }
+  if (input.goal_id && !(await getGoal(input.goal_id))) throw new ToolError(`Unknown goal "${input.goal_id}". Call list_goals for the ids.`);
+}
+async function mustGetTask(id: string) {
+  const t = await getTask(id);
+  if (!t) throw new ToolError(`No task with id "${id}".`);
+  return t;
+}
+
+const taskFields = {
+  notes: z.string().max(20_000).optional().describe('Free text notes (Markdown is fine)'),
+  priority: PRIORITY.nullable().optional(),
+  date: DATE.nullable().optional().describe('Day it is planned for. null = no day (Inbox)'),
+  time: TIME.nullable().optional().describe('Time of day, needs a date'),
+  deadline: DATE.nullable().optional().describe('Due date, separate from the planned day'),
+  estimate_minutes: z.number().int().positive().max(14 * 24 * 60).nullable().optional(),
+  repeat: REPEAT.nullable().optional().describe('Repeats from its date. A repeating task without a date starts today'),
+  goal_id: z.string().nullable().optional().describe('Goal id from list_goals'),
+};
+
+export function buildMcpServer(): McpServer {
+  const server = new McpServer(
+    { name: 'tasks', version: '1.0.0' },
+    {
+      instructions:
+        "Ymar's personal tasks app: tasks with a planned day, optional deadline, priority, estimate and goal, grouped in workspaces (e.g. Personal, Work), plus goals and weekly plans. " +
+        'Dates are YYYY-MM-DD in the app time zone; every list says what "today" is. Ticking a repeating task moves it to its next date instead of finishing it.',
+    },
+  );
+
+  server.registerTool(
+    'list_tasks',
+    {
+      title: 'List tasks',
+      description:
+        'Open tasks in one view. today: planned or due today or earlier (overdue included). week: the next 7 days after today. inbox: no date and no deadline. scheduled: everything after today. done: the 50 most recently finished.',
+      inputSchema: { view: z.enum(VIEWS).default('today'), workspace: WORKSPACE.optional().describe('Only this workspace; omit for all') },
+      annotations: { readOnlyHint: true },
+    },
+    ({ view, workspace }) =>
+      run(async () => {
+        const [tasks, goals] = await Promise.all([listTasks(view, workspace ?? null), goalMap()]);
+        return { today: await today(), view, tasks: tasks.map((t) => shape(t, goals)) };
+      }),
+  );
+
+  server.registerTool(
+    'search_tasks',
+    {
+      title: 'Search tasks',
+      description: 'Search titles and notes, newest touched first (max 100). Date filters match the planned day, or the day it was done.',
+      inputSchema: {
+        query: z.string().optional(),
+        goal_id: z.string().optional(),
+        workspace: WORKSPACE.optional(),
+        status: z.enum(['open', 'done']).optional(),
+        from: DATE.optional(),
+        to: DATE.optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (a) =>
+      run(async () => {
+        const [tasks, goals] = await Promise.all([
+          searchTasks({ q: a.query, goal: a.goal_id, workspace: a.workspace, status: a.status ?? '', from: a.from, to: a.to }),
+          goalMap(),
+        ]);
+        return { today: await today(), tasks: tasks.map((t) => shape(t, goals)) };
+      }),
+  );
+
+  server.registerTool(
+    'get_task',
+    { title: 'Get a task', description: 'One task with its notes.', inputSchema: { id: z.string() }, annotations: { readOnlyHint: true } },
+    ({ id }) => run(async () => shape(await mustGetTask(id), await goalMap())),
+  );
+
+  server.registerTool(
+    'create_task',
+    {
+      title: 'Create a task',
+      description: 'Add a task. Without a date or deadline it lands in the Inbox.',
+      inputSchema: { title: z.string().trim().min(1).max(500), ...taskFields, workspace: WORKSPACE.optional().describe('Defaults to the goal\'s workspace, else "personal"') },
+    },
+    (a) =>
+      run(async () => {
+        await checkRefs(a);
+        if (a.time && !a.date) throw new ToolError('A time needs a date.');
+        const goal = a.goal_id ? await getGoal(a.goal_id) : null;
+        const id = await createTask({
+          title: a.title,
+          priority: a.priority ?? null,
+          date: a.date ?? (a.repeat ? await today() : null),
+          time: a.time ?? null,
+          estimate: a.estimate_minutes ?? null,
+          repeat: a.repeat ?? null,
+          goal_id: a.goal_id ?? null,
+          workspace_id: a.workspace ?? goal?.workspace_id,
+        });
+        if (a.notes || a.deadline) await updateTask(id, { notes: a.notes ?? '', deadline: a.deadline ?? null });
+        return shape((await getTask(id))!, await goalMap());
+      }),
+  );
+
+  server.registerTool(
+    'update_task',
+    {
+      title: 'Update a task',
+      description: 'Change any fields of a task. Only the fields you pass change; pass null to clear one. To finish a task use complete_task.',
+      inputSchema: { id: z.string(), title: z.string().trim().min(1).max(500).optional(), ...taskFields, workspace: WORKSPACE.optional() },
+      annotations: { idempotentHint: true },
+    },
+    ({ id, estimate_minutes, workspace, ...rest }) =>
+      run(async () => {
+        const current = await mustGetTask(id);
+        await checkRefs({ goal_id: rest.goal_id, workspace });
+        const patch: TaskPatch = { ...rest } as TaskPatch;
+        if (estimate_minutes !== undefined) patch.estimate = estimate_minutes;
+        if (workspace !== undefined) patch.workspace_id = workspace;
+        const date = 'date' in patch ? patch.date : current.date;
+        const time = 'time' in patch ? patch.time : current.time;
+        if (time && !date) throw new ToolError('A time needs a date. Clear the time too, or keep a date.');
+        if (patch.repeat && !date) patch.date = await today();
+        await updateTask(id, patch);
+        return shape((await getTask(id))!, await goalMap());
+      }),
+  );
+
+  server.registerTool(
+    'complete_task',
+    {
+      title: 'Complete a task',
+      description: 'Tick a task off (done: false reopens it). A repeating task moves to its next date and stays open.',
+      inputSchema: { id: z.string(), done: z.boolean().default(true) },
+    },
+    ({ id, done }) =>
+      run(async () => {
+        await mustGetTask(id);
+        await setDone(id, done);
+        return shape((await getTask(id))!, await goalMap());
+      }),
+  );
+
+  server.registerTool(
+    'delete_task',
+    {
+      title: 'Delete a task',
+      description: 'Remove a task. It is soft-deleted (kept in the database, gone from the app).',
+      inputSchema: { id: z.string() },
+      annotations: { destructiveHint: true },
+    },
+    ({ id }) =>
+      run(async () => {
+        const t = await mustGetTask(id);
+        await removeTask(id);
+        return { deleted: { id, title: t.title } };
+      }),
+  );
+
+  server.registerTool(
+    'list_goals',
+    {
+      title: 'List goals',
+      description: 'Goals with their open task count and when something under them was last finished.',
+      inputSchema: { workspace: WORKSPACE.optional(), include_archived: z.boolean().default(false) },
+      annotations: { readOnlyHint: true },
+    },
+    ({ workspace, include_archived }) =>
+      run(async () => {
+        const [goals, counts] = await Promise.all([listGoals(include_archived, workspace ?? null), goalCounts()]);
+        return goals.map((g) => ({
+          id: g.id,
+          name: g.name,
+          workspace: g.workspace_id,
+          archived: !!g.archived_at,
+          open_tasks: counts.get(g.id)?.open ?? 0,
+          last_done: counts.get(g.id)?.last_done ?? null,
+        }));
+      }),
+  );
+
+  server.registerTool(
+    'list_workspaces',
+    { title: 'List workspaces', description: 'The workspaces tasks and goals belong to.', inputSchema: {}, annotations: { readOnlyHint: true } },
+    () => run(() => listWorkspaces()),
+  );
+
+  server.registerTool(
+    'get_week',
+    {
+      title: 'Get a week plan',
+      description:
+        "A week (Monday to Sunday): its intention and review notes, every task planned or due in it (open and done), and open tasks from earlier weeks that roll into it. Defaults to this week.",
+      inputSchema: { date: DATE.optional().describe('Any day in the week'), workspace: WORKSPACE.optional() },
+      annotations: { readOnlyHint: true },
+    },
+    ({ date, workspace }) =>
+      run(async () => {
+        const t = await today();
+        const monday = mondayOf(date ?? t);
+        const scope = workspace ?? null;
+        const [week, tasks, carried, goals, hours] = await Promise.all([getWeek(monday), weekTasks(monday, scope), carriedInto(monday, scope), goalMap(), dayHours()]);
+        return {
+          today: t,
+          week: { start: monday, range: weekRange(monday), intention: week.intention, review_notes: week.review_notes, reviewed: !!week.reviewed_at },
+          day_capacity_hours: hours,
+          tasks: tasks.map((x) => shape(x, goals)),
+          carried_in: carried.map((x) => shape(x, goals)),
+        };
+      }),
+  );
+
+  server.registerTool(
+    'update_week',
+    {
+      title: 'Update a week plan',
+      description: "Set a week's intention or review notes. Defaults to this week. Only the fields you pass change.",
+      inputSchema: { date: DATE.optional().describe('Any day in the week'), intention: z.string().max(5000).optional(), review_notes: z.string().max(20_000).optional() },
+      annotations: { idempotentHint: true },
+    },
+    ({ date, intention, review_notes }) =>
+      run(async () => {
+        const monday = mondayOf(date ?? (await today()));
+        await saveWeek(monday, { intention, review_notes });
+        const w = await getWeek(monday);
+        return { start: monday, intention: w.intention, review_notes: w.review_notes };
+      }),
+  );
+
+  return server;
+}
