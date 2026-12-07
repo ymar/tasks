@@ -21,11 +21,20 @@ export interface Task {
   carries: number;
   done_at: string | null;
   created_at: string;
+  /** Steps on this task, and how many are ticked. */
+  steps: number;
+  steps_done: number;
+  /** Open tasks this one waits on. Above 0 means blocked. */
+  blocked_by: number;
 }
 export const VIEWS = ['today', 'week', 'inbox', 'scheduled', 'done'] as const;
 export type View = (typeof VIEWS)[number];
 
-const COLUMNS = 'id, title, notes, priority, date, time, deadline, estimate, repeat, goal_id, workspace_id, carries, done_at, created_at';
+const COLUMNS = 'id, title, notes, priority, date, time, deadline, estimate, repeat, goal_id, workspace_id, carries, done_at, created_at, ' + [
+  '(SELECT COUNT(*) FROM subtasks s WHERE s.task_id = tasks.id) AS steps',
+  '(SELECT COUNT(*) FROM subtasks s WHERE s.task_id = tasks.id AND s.done_at IS NOT NULL) AS steps_done',
+  '(SELECT COUNT(*) FROM task_blockers b JOIN tasks bt ON bt.id = b.blocker_id WHERE b.task_id = tasks.id AND bt.done_at IS NULL AND bt.deleted_at IS NULL) AS blocked_by',
+].join(', ');
 const now = () => new Date().toISOString();
 
 /**
@@ -147,6 +156,8 @@ export async function setDone(id: string, done: boolean): Promise<void> {
     const t = await getTask(id);
     if (t?.repeat) {
       await updateTask(id, { date: nextDateOnComplete(t.date, t.repeat, 'Schedule', await today()) });
+      // The next round starts with a fresh checklist.
+      await d.prepare('UPDATE subtasks SET done_at = NULL WHERE task_id = ?').bind(id).run();
       return;
     }
   }
@@ -466,4 +477,106 @@ export interface Workspace {
 export async function listWorkspaces(): Promise<Workspace[]> {
   const { results } = await (await database()).prepare('SELECT id, name, color FROM workspaces ORDER BY position, name').all<Workspace>();
   return results;
+}
+
+// ---------------------------------------------------------------- steps and blockers
+
+export interface Step {
+  id: string;
+  task_id: string;
+  title: string;
+  done_at: string | null;
+}
+export async function listSteps(taskId: string): Promise<Step[]> {
+  const { results } = await (await database())
+    .prepare('SELECT id, task_id, title, done_at FROM subtasks WHERE task_id = ? ORDER BY position, created_at')
+    .bind(taskId)
+    .all<Step>();
+  return results;
+}
+export async function addStep(taskId: string, title: string): Promise<void> {
+  const d = await database();
+  await d
+    .prepare('INSERT INTO subtasks (id, task_id, title, position, created_at) SELECT ?1, ?2, ?3, COALESCE(MAX(position) + 1, 0), ?4 FROM subtasks WHERE task_id = ?2')
+    .bind(crypto.randomUUID(), taskId, title, now())
+    .run();
+}
+export async function setStepDone(id: string, done: boolean): Promise<void> {
+  await (await database()).prepare('UPDATE subtasks SET done_at = ? WHERE id = ?').bind(done ? now() : null, id).run();
+}
+export async function renameStep(id: string, title: string): Promise<void> {
+  await (await database()).prepare('UPDATE subtasks SET title = ? WHERE id = ?').bind(title, id).run();
+}
+export async function removeStep(id: string): Promise<void> {
+  await (await database()).prepare('DELETE FROM subtasks WHERE id = ?').bind(id).run();
+}
+/** Turn a step into a task of its own, blocking the task it came from. */
+export async function promoteStep(id: string): Promise<string | null> {
+  const d = await database();
+  const s = await d.prepare('SELECT id, task_id, title, done_at FROM subtasks WHERE id = ?').bind(id).first<Step>();
+  if (!s) return null;
+  const parent = await getTask(s.task_id);
+  if (!parent) return null;
+  const newId = await createTask({ title: s.title, goal_id: parent.goal_id, workspace_id: parent.workspace_id });
+  if (s.done_at) await setDone(newId, true);
+  await d.batch([
+    d.prepare('INSERT OR IGNORE INTO task_blockers (task_id, blocker_id, created_at) VALUES (?, ?, ?)').bind(parent.id, newId, now()),
+    d.prepare('DELETE FROM subtasks WHERE id = ?').bind(id),
+  ]);
+  return newId;
+}
+
+/** The tasks `taskId` waits on (open first), and the tasks waiting on it. */
+export async function taskLinks(taskId: string): Promise<{ blockers: Task[]; blocking: Task[] }> {
+  const d = await database();
+  const [a, b] = await Promise.all([
+    d.prepare(`SELECT ${COLUMNS} FROM tasks WHERE deleted_at IS NULL AND id IN (SELECT blocker_id FROM task_blockers WHERE task_id = ?) ORDER BY done_at IS NOT NULL, created_at`).bind(taskId).all<Task>(),
+    d.prepare(`SELECT ${COLUMNS} FROM tasks WHERE deleted_at IS NULL AND id IN (SELECT task_id FROM task_blockers WHERE blocker_id = ?) ORDER BY done_at IS NOT NULL, created_at`).bind(taskId).all<Task>(),
+  ]);
+  return { blockers: a.results, blocking: b.results };
+}
+
+/**
+ * Every task that (directly or through others) waits on `taskId`. A task in this set can't become
+ * a blocker of `taskId`, or the two would wait on each other forever.
+ */
+async function dependents(taskId: string): Promise<Set<string>> {
+  const { results } = await (await database())
+    .prepare(
+      `WITH RECURSIVE dep(id) AS (
+         SELECT task_id FROM task_blockers WHERE blocker_id = ?1
+         UNION SELECT b.task_id FROM task_blockers b JOIN dep ON b.blocker_id = dep.id
+       ) SELECT id FROM dep`,
+    )
+    .bind(taskId)
+    .all<{ id: string }>();
+  return new Set(results.map((r) => r.id));
+}
+
+/** Open tasks that could block `taskId`: not itself, not already a blocker, and no loops. */
+export async function blockerCandidates(taskId: string): Promise<Task[]> {
+  const d = await database();
+  const [{ results }, deps] = await Promise.all([
+    d.prepare(
+      `SELECT ${COLUMNS} FROM tasks WHERE deleted_at IS NULL AND done_at IS NULL AND id <> ?1
+         AND id NOT IN (SELECT blocker_id FROM task_blockers WHERE task_id = ?1)
+       ORDER BY title COLLATE NOCASE LIMIT 500`,
+    ).bind(taskId).all<Task>(),
+    dependents(taskId),
+  ]);
+  return results.filter((t) => !deps.has(t.id));
+}
+
+/** Returns false when the link would make a loop (or names the task itself). */
+export async function addBlocker(taskId: string, blockerId: string): Promise<boolean> {
+  if (taskId === blockerId || (await dependents(taskId)).has(blockerId)) return false;
+  if (!(await getTask(taskId)) || !(await getTask(blockerId))) return false;
+  await (await database())
+    .prepare('INSERT OR IGNORE INTO task_blockers (task_id, blocker_id, created_at) VALUES (?, ?, ?)')
+    .bind(taskId, blockerId, now())
+    .run();
+  return true;
+}
+export async function removeBlocker(taskId: string, blockerId: string): Promise<void> {
+  await (await database()).prepare('DELETE FROM task_blockers WHERE task_id = ? AND blocker_id = ?').bind(taskId, blockerId).run();
 }
