@@ -29,3 +29,19 @@ npm run build && npx wrangler deploy
 ```
 
 Task logic (`src/lib/task-logic.ts`, `duration.ts`, `format.ts`) is shared with the knowledgebase app.
+
+## MCP server
+
+`https://tasks.ymar.nl/mcp` is a remote MCP server (Streamable HTTP), so Claude can list, add, change and complete tasks, read goals, and read or update the week plan. Tools live in `src/lib/mcp-tools.ts`; the endpoint is `src/app/mcp/route.ts`.
+
+Login is OAuth 2.1, served by the Worker itself (`src/worker`, using `@cloudflare/workers-oauth-provider`). The authorize page stays behind Cloudflare Access, so connecting means signing in to Access and clicking Allow. The Worker also verifies the Access JWT there. Tokens and client registrations live in the `OAUTH_KV` KV namespace.
+
+One-time setup:
+
+1. **Let MCP clients past Access on the OAuth paths.** Zero Trust > Access controls > Applications > Add > Self-hosted. Destinations: `tasks.ymar.nl/mcp`, `tasks.ymar.nl/oauth`, `tasks.ymar.nl/.well-known`. One policy, action **Bypass**, include **Everyone**. Don't add `/authorize`: that one must stay behind the normal login. The Worker checks the OAuth token on `/mcp` itself.
+2. **Give the Worker the Access app's AUD tag**, from the Access application that protects `tasks.ymar.nl` (its Overview or Basic information shows "Application Audience (AUD) Tag"):
+   `npx.cmd wrangler secret put ACCESS_AUD`
+3. Deploy (merge to main).
+4. In Claude: Settings > Connectors > Add custom connector, URL `https://tasks.ymar.nl/mcp`. Claude Code: `claude mcp add --transport http tasks https://tasks.ymar.nl/mcp`.
+
+The MCP server only answers on `MCP_ORIGIN` (wrangler.jsonc), not on workers.dev. Under `npm run dev` the `/mcp` route is open on localhost for testing, e.g. with `npx @modelcontextprotocol/inspector`.

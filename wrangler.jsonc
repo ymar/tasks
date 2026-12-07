@@ -1,10 +1,18 @@
 {
   "name": "tasks",
-  "main": ".open-next/worker.js",
+  // The Worker entry wraps the OpenNext build in the MCP server's OAuth layer (src/worker).
+  "main": "src/worker/index.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   // Remote D1 database (tasks-db). Local dev uses .wrangler/state regardless of this id.
   "d1_databases": [{ "binding": "DB", "database_name": "tasks-db", "database_id": "4232db84-a966-4e41-af55-f1012d9bbfa9", "migrations_dir": "migrations" }],
-  "vars": { "TIMEZONE": "Europe/Amsterdam" }
+  // OAuth grants and client registrations for the MCP server (src/worker).
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "bbdbd1dacf654636984e0d366dff6030" }],
+  "vars": {
+    "TIMEZONE": "Europe/Amsterdam",
+    // MCP server: its public origin and the Access team that signs logins. ACCESS_AUD is a secret.
+    "MCP_ORIGIN": "https://tasks.ymar.nl",
+    "ACCESS_TEAM_DOMAIN": "https://ymar.cloudflareaccess.com"
+  }
 }
