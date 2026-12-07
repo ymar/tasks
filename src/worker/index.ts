@@ -44,21 +44,34 @@ const apiHandler = {
 
 const defaultHandler = {
   async fetch(req: Request, env: Env, ctx: ExecutionContext) {
-    if (new URL(req.url).pathname === '/authorize') return authorize(req, env);
+    if (new URL(req.url).pathname === '/authorize') return authorize(req, env, ctx);
     return next.fetch(withUser(req, null) as never, env, ctx);
   },
 };
 
-async function authorize(req: Request, env: Env): Promise<Response> {
-  const oauth = env.OAUTH_PROVIDER;
+/**
+ * Who passed the Access login for this request. Worker-level Access hands the identity to the
+ * Worker as ctx.access (set by the platform, so it can't be forged). A hostname-based Access app
+ * sends a signed JWT instead, which we verify against the team's keys and ACCESS_AUD.
+ */
+async function signedInEmail(req: Request, env: Env, ctx: ExecutionContext): Promise<string | null> {
+  const access = (ctx as ExecutionContext & { access?: CloudflareAccessContext }).access;
+  if (access) {
+    const identity = await access.getIdentity();
+    if (identity?.email) return identity.email;
+  }
   const who = await verifyAccess(req.headers.get('Cf-Access-Jwt-Assertion'), {
     teamDomain: env.ACCESS_TEAM_DOMAIN ?? '',
     aud: env.ACCESS_AUD ?? '',
   });
-  if (!who) {
-    const missing = !env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD;
-    return errorPage(missing ? 'The server is missing ACCESS_TEAM_DOMAIN or ACCESS_AUD.' : 'Sign in through Cloudflare Access first.', missing ? 500 : 403);
-  }
+  return who?.email ?? null;
+}
+
+async function authorize(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const oauth = env.OAUTH_PROVIDER;
+  const email = await signedInEmail(req, env, ctx);
+  if (!email) return errorPage('Sign in through Cloudflare Access first.', 403);
+  const who = { email };
   try {
     if (req.method === 'POST') {
       // Access protects the POST too, and the handle only works in the browser that got the page.
