@@ -44,7 +44,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <CommandPalette goals={goals} workspaces={workspaces} />
                 <ThemeToggle initial={theme} />
               </header>
-              <main id="main" className="mx-auto w-full max-w-2xl px-4 pb-24 pt-8 md:pt-12 has-[[data-wide]]:max-w-6xl">{children}</main>
+              <main id="main" className="mx-auto w-full max-w-2xl px-4 pb-24 pt-8 md:pt-12 has-[[data-wide]]:max-w-6xl has-[[data-full]]:max-w-none has-[[data-full]]:pb-6 md:has-[[data-full]]:px-6 md:has-[[data-full]]:pt-6">{children}</main>
             </SidebarInset>
           </SidebarProvider>
         </TooltipProvider>

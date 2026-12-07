@@ -43,14 +43,22 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
   if (view === 'scheduled' || view === 'week') for (const x of tasks) { const k = x.date ?? x.deadline ?? ''; groups.set(k, [...(groups.get(k) ?? []), x]); }
 
   // Next 7 days: one column per day, tomorrow first, like the week board.
-  const next7 = view === 'week' ? Array.from({ length: 7 }, (_, i) => addDays(t, i + 1)) : [];
+  const board = view === 'week';
+  const next7 = board ? Array.from({ length: 7 }, (_, i) => addDays(t, i + 1)) : [];
   const nextDays: [string, string][] = next7.map((d) => [d, fmt(d, { weekday: 'long' })]);
   const boardRow = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} workspace={scope ? undefined : workspaces.get(x.workspace_id)} days={nextDays} compact />;
 
   return (
-    <div data-wide={view === 'week' || undefined}>
-      <div className="flex items-end justify-between gap-3">
+    // The board takes the whole canvas: full width, and on large screens the columns run to the bottom.
+    <div data-full={board || undefined} className={board ? 'flex flex-col lg:h-[calc(100svh-6rem)]' : undefined}>
+      <div className={`flex items-end justify-between gap-3 ${board ? 'flex-wrap gap-y-4' : ''}`}>
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">{NAMES[view]}</h1>
+        {board && (
+          <form action={addTask} className="flex w-full gap-2 lg:w-auto lg:min-w-[28rem]">
+            <Input name="title" required autoFocus autoComplete="off" aria-label="New task" placeholder="New task… try “Call Julie !! friday 2pm 30m”" className="h-9 min-w-0 flex-1" />
+            <Button type="submit">Add</Button>
+          </form>
+        )}
         {openToday && (
           <form action={wrapUp}>
             <input type="hidden" name="day" value={t} />
@@ -64,13 +72,13 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
       {wrapped !== undefined && view === 'today' && (
         <p role="status" className="mt-3 text-sm text-muted-foreground">Day wrapped up. {Number(wrapped) === 1 ? '1 task moved' : `${Number(wrapped) || 0} tasks moved`} to the next weekday.</p>
       )}
-      <form action={addTask} className="mt-6 flex gap-2">
+      {!board && <form action={addTask} className="mt-6 flex gap-2">
         <Input name="title" required autoFocus autoComplete="off" aria-label="New task" placeholder="New task… try “Call Julie !! friday 2pm 30m”" className="h-9 min-w-0 flex-1" />
         <Button type="submit" size="lg">Add</Button>
-      </form>
+      </form>}
 
       {view === 'week' ? (
-        <div className="-mx-4 mt-6 grid snap-x snap-mandatory auto-cols-[80%] grid-flow-col gap-2.5 overflow-x-auto px-4 pb-2 [contain:inline-size] sm:auto-cols-[15rem] lg:mx-0 lg:auto-cols-[minmax(7.5rem,1fr)] lg:px-0">
+        <div className="-mx-4 mt-5 grid snap-x snap-mandatory auto-cols-[80%] grid-flow-col gap-3 overflow-x-auto px-4 pb-2 [contain:inline-size] sm:auto-cols-[15rem] lg:mx-0 lg:min-h-0 lg:flex-1 lg:auto-cols-[minmax(7.5rem,1fr)] lg:px-0">
           {next7.map((d) => {
             const rows = groups.get(d) ?? [];
             const used = rows.reduce((n, x) => n + (x.estimate ?? 0), 0);
@@ -79,7 +87,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
             const over = !weekend && used > cap;
             const name = fmt(d, { weekday: 'long' });
             return (
-              <DayCard key={d} to={d} label={dayLabel(d)} className={`${CARD} min-h-[22rem] snap-start lg:px-3 border-border ${weekend ? 'bg-muted/40' : ''}`}>
+              <DayCard key={d} to={d} label={dayLabel(d)} className={`${CARD} min-h-[22rem] snap-start lg:min-h-0 lg:px-3 border-border ${weekend ? 'bg-muted/40' : ''}`}>
                 <header className="flex items-end justify-between gap-2 pb-2">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <h2 className="text-[11px] font-semibold uppercase tracking-[0.09em] text-muted-foreground">{name}</h2>
@@ -92,7 +100,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
                 <div className="mb-1.5 h-px bg-border" aria-hidden="true">
                   {!weekend && used > 0 && <div className={`h-0.5 -translate-y-px rounded-full ${over ? 'bg-destructive' : 'bg-foreground/50'}`} style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />}
                 </div>
-                <ul data-list className={LIST}>{rows.map(boardRow)}</ul>
+                <ul data-list className={`${LIST} -mx-2 min-h-0 overflow-y-auto px-2`}>{rows.map(boardRow)}</ul>
                 <AddField label={name} date={d} />
               </DayCard>
             );
