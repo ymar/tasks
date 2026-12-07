@@ -9,6 +9,8 @@ import { AppSidebar } from './app-sidebar';
 import { counts, listGoals, listWorkspaces } from '@/lib/db';
 import { currentScope } from '@/lib/scope';
 import { CommandPalette } from './command-palette';
+import { ThemeToggle } from './theme-toggle';
+import { currentTheme } from '@/lib/theme';
 
 const geist = Geist({ subsets: ['latin'], variable: '--font-sans' });
 
@@ -21,12 +23,12 @@ export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 export const dynamic = 'force-dynamic';
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const scope = await currentScope();
+  const [scope, theme] = await Promise.all([currentScope(), currentTheme()]);
   const [n, goalRows, wsRows] = await Promise.all([counts(scope), listGoals(false, scope), listWorkspaces()]);
   const goals = goalRows.map(({ id, name, color }) => ({ id, name, color }));
   const workspaces = wsRows.map(({ id, name }) => ({ id, name }));
   return (
-    <html lang="en" className={cn('font-sans', geist.variable)}>
+    <html lang="en" className={cn('font-sans', geist.variable, theme !== 'system' && theme)} suppressHydrationWarning>
       <body className="min-h-screen font-sans antialiased">
         <TooltipProvider>
           <SidebarProvider>
@@ -37,6 +39,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <Separator orientation="vertical" className="data-vertical:h-4 data-vertical:self-auto" />
                 <span className="text-sm text-muted-foreground">Tasks</span>
                 <CommandPalette goals={goals} workspaces={workspaces} />
+                <ThemeToggle initial={theme} />
               </header>
               <main id="main" className="mx-auto w-full max-w-2xl px-4 pb-24 pt-8 md:pt-12 has-[[data-wide]]:max-w-6xl">{children}</main>
             </SidebarInset>
