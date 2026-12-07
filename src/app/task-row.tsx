@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ListChecks, Lock } from 'lucide-react';
 import { toggleDone } from './actions';
 import { MoveMenu } from './move-menu';
 import type { Goal, Task, Workspace } from '@/lib/db';
@@ -21,9 +22,10 @@ export default function TaskRow({ task: t, today, goal, workspace, days, compact
   compact?: boolean;
 }) {
   const done = !!t.done_at;
+  const blocked = !done && t.blocked_by > 0;
   const late = !done && ((t.date ?? '') !== '' && t.date! < today || (t.deadline ?? '') !== '' && t.deadline! < today);
   return (
-    <li className="flex items-center gap-3 px-3.5 py-2.5" data-task={t.id} data-done={done}>
+    <li className="flex items-center gap-3 px-3.5 py-2.5" data-task={t.id} data-done={done} data-blocked={blocked}>
       <form action={toggleDone}>
         <input type="hidden" name="id" value={t.id} />
         <input type="hidden" name="done" value={done ? '0' : '1'} />
@@ -32,7 +34,7 @@ export default function TaskRow({ task: t, today, goal, workspace, days, compact
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={done ? '' : 'opacity-0'}><path d="M20 6 9 17l-5-5" /></svg>
         </button>
       </form>
-      <Link href={`/task/${t.id}`} className={`min-w-0 flex-1 truncate text-[15px] hover:underline ${done ? 'text-muted-foreground line-through' : ''}`}>
+      <Link href={`/task/${t.id}`} className={`min-w-0 flex-1 truncate text-[15px] hover:underline ${done ? 'text-muted-foreground line-through' : blocked ? 'text-muted-foreground' : ''}`}>
         {t.priority && <span className="mr-1 text-xs font-bold text-amber-600">{PRIO[t.priority]}</span>}
         {t.title}
       </Link>
@@ -43,10 +45,21 @@ export default function TaskRow({ task: t, today, goal, workspace, days, compact
           </span>
         )}
         {goal && (
-          <Link href={`/goals/${goal.id}`} title={`Goal: ${goal.name}`} aria-label={`Goal: ${goal.name}`} className="flex max-w-28 items-center gap-1 hover:underline">
+          <Link href={`/goals/${goal.id}`} title={`Goal: ${goal.path || goal.name}`} aria-label={`Goal: ${goal.name}`} className="flex max-w-28 items-center gap-1 hover:underline">
             <span className={`h-2 w-2 shrink-0 rounded-full ${goalColor(goal.color).dot}`} aria-hidden="true" />
             {!compact && <span className="hidden truncate sm:inline">{goal.name}</span>}
           </Link>
+        )}
+        {blocked && (
+          <span title={`Blocked: waiting on ${t.blocked_by} open task${t.blocked_by === 1 ? '' : 's'}`} aria-label={`Blocked by ${t.blocked_by} open task${t.blocked_by === 1 ? '' : 's'}`}
+            className="flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-px text-[11px] font-medium text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+            <Lock className="h-3 w-3" aria-hidden="true" />{!compact && 'Blocked'}
+          </span>
+        )}
+        {t.steps > 0 && (
+          <span title={`${t.steps_done} of ${t.steps} steps done`} aria-label={`${t.steps_done} of ${t.steps} steps done`} className={`flex items-center gap-0.5 tabular-nums ${t.steps_done === t.steps ? 'text-emerald-600' : ''}`}>
+            <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />{t.steps_done}/{t.steps}
+          </span>
         )}
         {!done && t.carries > 0 ? <span title={`Pushed on ${t.carries}×`} aria-label={`Pushed on ${t.carries} times`} className={t.carries >= 2 ? 'text-amber-600' : ''}>↷{t.carries}</span> : null}
         {t.repeat ? <span title={`Repeats: ${t.repeat}`} aria-label={`Repeats ${t.repeat}`}>↻</span> : null}

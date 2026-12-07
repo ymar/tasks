@@ -4,11 +4,13 @@ import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import {
-  DEFAULT_WORKSPACE, createGoal, createTask, getGoal, listGoals, listWorkspaces, moveTask, removeTask, rollOver, saveWeek, setDayHours,
-  setDone, today, updateGoal, updateTask, wrapUpDay, type Priority,
+  DEFAULT_WORKSPACE, addBlocker, addPriority, addStep, createGoal, promoteStep, removeBlocker, removePriority, removeStep, renameStep, setPriorityDone, setStepDone, createTask, getGoal, listGoals, listWorkspaces, moveTask, removeTask, rollOver, saveWeek, setDayHours,
+  setDone, today, updateGoal, updateTask, wrapUpDay, type Goal, type Priority,
 } from '@/lib/db';
 import { GOAL_COLORS, takeGoalTag, takeWorkspaceTag } from '@/lib/goals';
 import { SCOPE_COOKIE, currentScope } from '@/lib/scope';
+import { isPeriod, parentPeriod, periodsOfDay } from '@/lib/period';
+import { subtree } from '@/lib/rollup';
 import { mondayOf } from '@/lib/week';
 import { isIsoDay, parseTime } from '@/lib/format';
 import { parseMinutes } from '@/lib/duration';
@@ -24,7 +26,10 @@ export async function addTask(form: FormData) {
   if (!raw) return;
   const [now, goals, workspaces, scope] = await Promise.all([today(), listGoals(), listWorkspaces(), currentScope()]);
   // "#hiring" picks the goal; a goal field on the form (a goal's own page) wins.
-  const g = takeGoalTag(raw, goals);
+  // Tags match the goals you're working on now first: this quarter's, this month's, this year's.
+  const p = periodsOfDay(now);
+  const rank = (x: { period: string }) => [p.quarter, p.month, p.year].indexOf(x.period) >>> 0;
+  const g = takeGoalTag(raw, [...goals].sort((a, b) => rank(a) - rank(b)));
   const goalField = text(form, 'goal_id');
   const goal_id = goals.some((x) => x.id === goalField) ? goalField : g.goalId ?? null;
   // The workspace: the goal's if there is one, else "@work", else the one being shown.
@@ -123,12 +128,32 @@ const color = (f: FormData) => {
   return Number.isInteger(n) && n >= 0 && n < GOAL_COLORS.length ? n : 0;
 };
 
+/**
+ * Where a goal goes: a period (which sets its level) and, optionally, a parent one level up whose
+ * period holds it. Returns an error word for the page when the two don't fit together.
+ */
+function place(form: FormData, all: Goal[], self?: string): { period: string; parent_id: string | null; parent?: Goal } | 'period' | 'parent' {
+  const period = text(form, 'period');
+  if (!isPeriod(period)) return 'period';
+  const pid = text(form, 'parent_id');
+  if (!pid) return { period, parent_id: null };
+  const parent = all.find((g) => g.id === pid);
+  const below = self ? subtree(self, all) : new Set<string>();
+  if (!parent || below.has(parent.id) || parentPeriod(period) !== parent.period) return 'parent';
+  return { period, parent_id: parent.id, parent };
+}
+
 export async function addGoal(form: FormData) {
   const name = text(form, 'name').slice(0, 120);
   if (!name) return;
-  const n = (await listGoals(true)).length;
-  const workspace_id = (await workspaceField(form)) ?? (await currentScope()) ?? DEFAULT_WORKSPACE;
-  await createGoal(name, text(form, 'color') ? color(form) : n % GOAL_COLORS.length, workspace_id);
+  const all = await listGoals(true);
+  const at = place(form, all);
+  const back = text(form, 'back') || '/goals';
+  if (typeof at === 'string') redirect(`${back}${back.includes('?') ? '&' : '?'}error=${at}`);
+  // A child shares its parent's workspace and colour; a new top goal takes the next colour.
+  const workspace_id = at.parent?.workspace_id ?? (await workspaceField(form)) ?? (await currentScope()) ?? DEFAULT_WORKSPACE;
+  const c = at.parent?.color ?? (text(form, 'color') ? color(form) : all.filter((g) => !g.parent_id).length % GOAL_COLORS.length);
+  await createGoal({ name, color: c, workspace_id, period: at.period, parent_id: at.parent_id });
   revalidatePath('/', 'layout');
 }
 
@@ -136,8 +161,18 @@ export async function editGoal(form: FormData) {
   const id = text(form, 'id');
   const name = text(form, 'name').slice(0, 120);
   const workspace_id = await workspaceField(form);
-  await updateGoal(id, { ...(name ? { name } : {}), color: color(form), ...(workspace_id ? { workspace_id } : {}) });
+  const all = await listGoals(true);
+  const at = form.has('period') ? place(form, all, id) : null;
+  if (typeof at === 'string') redirect(`/goals/${id}?error=${at}`);
+  await updateGoal(id, {
+    ...(name ? { name } : {}),
+    ...(form.has('color') ? { color: color(form) } : {}),
+    ...(form.has('notes') ? { notes: text(form, 'notes').slice(0, 5000) } : {}),
+    ...(workspace_id ? { workspace_id } : {}),
+    ...(at ? { placement: { period: at.period, parent_id: at.parent_id } } : {}),
+  });
   revalidatePath('/', 'layout');
+  redirect(`/goals/${id}`);
 }
 
 export async function archiveGoal(form: FormData) {
@@ -165,5 +200,65 @@ export async function setWorkspace(form: FormData) {
   const ok = v === 'all' || (await listWorkspaces()).some((w) => w.id === v);
   if (!ok) return;
   (await cookies()).set(SCOPE_COOKIE, v, { path: '/', maxAge: 60 * 60 * 24 * 365, sameSite: 'lax', httpOnly: true });
+  revalidatePath('/', 'layout');
+}
+
+// ---------------------------------------------------------------- steps and blockers
+
+
+export async function addStepAction(form: FormData) {
+  const id = text(form, 'task_id');
+  // One step per line, so a pasted list becomes a checklist.
+  for (const line of text(form, 'title').split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 50)) await addStep(id, line.slice(0, 300));
+  revalidatePath('/', 'layout');
+}
+export async function toggleStep(form: FormData) {
+  await setStepDone(text(form, 'id'), text(form, 'done') === '1');
+  revalidatePath('/', 'layout');
+}
+export async function renameStepAction(form: FormData) {
+  const title = text(form, 'title').slice(0, 300);
+  if (title) await renameStep(text(form, 'id'), title);
+  revalidatePath('/', 'layout');
+}
+export async function removeStepAction(form: FormData) {
+  await removeStep(text(form, 'id'));
+  revalidatePath('/', 'layout');
+}
+export async function promoteStepAction(form: FormData) {
+  await promoteStep(text(form, 'id'));
+  revalidatePath('/', 'layout');
+}
+export async function addBlockerAction(form: FormData) {
+  const id = text(form, 'task_id');
+  const blocker = text(form, 'blocker_id');
+  if (!blocker) return;
+  if (!(await addBlocker(id, blocker))) return redirect(`/task/${id}?error=loop`);
+  revalidatePath('/', 'layout');
+}
+export async function removeBlockerAction(form: FormData) {
+  await removeBlocker(text(form, 'task_id'), text(form, 'blocker_id'));
+  revalidatePath('/', 'layout');
+}
+
+/** Weekly priorities: 3 to 5 per week, each usually serving a goal. */
+export async function addWeekPriority(form: FormData) {
+  const start = day(text(form, 'start'));
+  const title = text(form, 'title').slice(0, 200);
+  if (!start || !title) return;
+  const gid = text(form, 'goal_id');
+  const goal = gid ? await getGoal(gid) : null;
+  const ok = await addPriority(mondayOf(start), title, goal?.id ?? null);
+  revalidatePath('/', 'layout');
+  if (!ok) redirect(`/week?start=${mondayOf(start)}&full=1`);
+}
+
+export async function toggleWeekPriority(form: FormData) {
+  await setPriorityDone(text(form, 'id'), text(form, 'done') === '1');
+  revalidatePath('/', 'layout');
+}
+
+export async function deleteWeekPriority(form: FormData) {
+  await removePriority(text(form, 'id'));
   revalidatePath('/', 'layout');
 }

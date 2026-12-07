@@ -7,8 +7,11 @@ import { DayCard } from './day-card';
 import { Intention } from './intention';
 import { WeekMenu } from './week-menu';
 import TaskRow from '../task-row';
-import { carriedInto, dayHours, getWeek, listGoals, listTasks, listWorkspaces, today, weekTasks, type Task } from '@/lib/db';
+import { carriedInto, dayHours, getWeek, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task } from '@/lib/db';
+import { Priorities } from '../priorities';
 import { currentScope } from '@/lib/scope';
+import { periodsOfDay } from '@/lib/period';
+import { subtree } from '@/lib/rollup';
 import { addDays, isIsoDay, shortDate } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
 import { goalColor } from '@/lib/goals';
@@ -30,12 +33,13 @@ function CardDate({ from, to }: { from: string; to: string }) {
   );
 }
 
-export default async function WeekPage({ searchParams }: { searchParams: Promise<{ start?: string; wrapped?: string; closed?: string }> }) {
-  const { start, wrapped, closed } = await searchParams;
+export default async function WeekPage({ searchParams }: { searchParams: Promise<{ start?: string; wrapped?: string; closed?: string; full?: string }> }) {
+  const { start, wrapped, closed, full } = await searchParams;
   const t = await today();
   const thisMonday = mondayOf(t);
   const monday = start && isIsoDay(start) ? mondayOf(start) : thisMonday;
   const scope = await currentScope();
+  const prioritiesAll = await listPriorities(monday);
   const [everything, week, hours, goalList, wsList, inbox, carried] = await Promise.all([
     weekTasks(monday), getWeek(monday), dayHours(), listGoals(true), listWorkspaces(), listTasks('inbox', scope),
     monday === thisMonday ? carriedInto(monday, scope) : Promise.resolve([] as Task[]),
@@ -48,7 +52,13 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
   const moveDays: [string, string][] = cols.map((c) => [c.from, c.label]);
   const planned = (x: Task) => x.date ?? x.deadline ?? '';
   const isCurrent = monday === thisMonday;
-  const idle = goalList.filter((g) => !g.archived_at && (!scope || g.workspace_id === scope) && !tasks.some((x) => x.goal_id === g.id));
+  // The week's yearly and quarterly goals with nothing under them on the board.
+  const p = periodsOfDay(monday);
+  const idle = goalList.filter((g) => {
+    if (g.archived_at || (scope && g.workspace_id !== scope) || (g.period !== p.year && g.period !== p.quarter)) return false;
+    const ids = subtree(g.id, goalList);
+    return !tasks.some((x) => x.goal_id && ids.has(x.goal_id));
+  });
 
   const row = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} workspace={scope ? undefined : workspaces.get(x.workspace_id)} days={moveDays} compact />;
 
@@ -103,6 +113,11 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
           <WeekMenu monday={monday} lastMonday={addDays(monday, -7)} waiting={waiting} />
         </div>
       </header>
+
+      <div className="mt-5">
+        <Priorities monday={monday} mode="plan" full={!!full} goals={goalList} tasks={tasks}
+          priorities={prioritiesAll.filter((x) => !scope || !x.goal_id || goals.get(x.goal_id)?.workspace_id === scope)} />
+      </div>
 
       {wrapped !== undefined && (
         <p role="status" className="mt-3 text-sm text-muted-foreground">Day wrapped up. {Number(wrapped) === 1 ? '1 task moved' : `${Number(wrapped) || 0} tasks moved`} to the next weekday.</p>
