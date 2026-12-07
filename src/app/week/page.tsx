@@ -1,11 +1,12 @@
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { addTask, rollOverWeek, saveDayHours, wrapUp } from '../actions';
+import { rollOverWeek, saveDayHours, wrapUp } from '../actions';
 import { startNextWeek } from './actions';
 import { DayCard } from './day-card';
 import { Intention } from './intention';
 import { WeekMenu } from './week-menu';
+import { AddField, CARD, CardDate, LIST, fmt } from './board';
 import TaskRow from '../task-row';
 import { carriedInto, dayHours, getWeek, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task } from '@/lib/db';
 import { Priorities } from '../priorities';
@@ -20,19 +21,6 @@ import { isoWeek, mondayOf, weekColumns, weekRange } from '@/lib/week';
 export const dynamic = 'force-dynamic';
 
 const minutes = (ts: Task[]) => ts.reduce((n, t) => n + (t.estimate ?? 0), 0);
-const fmt = (iso: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { ...o, timeZone: 'UTC' }).format(new Date(`${iso}T00:00:00Z`));
-/** The date at the right of a card's header: small month over a big day number, as on a desk calendar. */
-function CardDate({ from, to }: { from: string; to: string }) {
-  const month = fmt(from, { month: 'short' }) + (from.slice(0, 7) === to.slice(0, 7) ? '' : `–${fmt(to, { month: 'short' })}`);
-  const day = fmt(from, { day: 'numeric' }) + (from === to ? '' : `–${fmt(to, { day: 'numeric' })}`);
-  return (
-    <span className="flex shrink-0 items-baseline gap-1.5">
-      <span className="text-[10.5px] uppercase tracking-wider text-muted-foreground">{month}</span>
-      <span className="text-[28px] font-semibold leading-[0.9] tabular-nums">{day}</span>
-    </span>
-  );
-}
-
 export default async function WeekPage({ searchParams }: { searchParams: Promise<{ start?: string; wrapped?: string; closed?: string; full?: string }> }) {
   const { start, wrapped, closed, full } = await searchParams;
   const t = await today();
@@ -72,17 +60,8 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
   const weekdays = cols.filter((c) => c.weekday);
   const weekPlanned = minutes(everything.filter((x) => planned(x) >= monday && planned(x) <= addDays(monday, 4)));
   const weekCap = hours * 60 * weekdays.length;
-  const card = 'flex flex-col rounded-2xl border bg-card px-4 pb-2.5 pt-3.5 shadow-xs transition-[border-color,box-shadow] hover:border-foreground/20 hover:shadow-sm';
-  // Board rows: tighter than a list page, no dividers, dim while being dragged or moved.
-  const list = 'flex-1 [&>li]:-mx-2 [&>li]:gap-2.5 [&>li]:rounded-lg [&>li]:px-2 [&>li]:py-1.5 [&>li]:hover:bg-muted/60 [&>li[data-dragging]]:opacity-40 [&>li[data-moving]]:opacity-40 [&>li[draggable=true]]:cursor-grab [&>li]:relative [&>li]:flex-wrap [&>li]:items-start [&>li]:gap-y-0.5 [&>li>form]:pt-px [&>li>a]:basis-[calc(100%-1.875rem)] [&>li>a]:whitespace-normal [&>li>a]:break-words [&>li>a]:leading-snug [&>li>span]:ml-[1.875rem] [&>li>span:empty]:hidden [&>li>button]:absolute [&>li>button]:right-1 [&>li>button]:top-1 [&>li>button]:bg-card [&>li>button]:shadow-xs pointer-fine:[&>li>button]:opacity-0 pointer-fine:[&>li:hover>button]:opacity-100 pointer-fine:[&>li:focus-within>button]:opacity-100 pointer-fine:[&>li>button[aria-expanded=true]]:opacity-100';
-
-  const addField = (label: string, date?: string) => (
-    <form action={addTask} className="mt-1">
-      {date && <input type="hidden" name="date" value={date} />}
-      <Input name="title" required autoComplete="off" data-add aria-label={`Add to ${label}`} placeholder="+ Add"
-        className="h-8 border-0 bg-transparent px-0 text-[15px] shadow-none placeholder:text-muted-foreground/70 focus-visible:ring-0 dark:bg-transparent" />
-    </form>
-  );
+  const card = CARD;
+  const list = LIST;
 
   return (
     <div data-wide className="@container">
@@ -161,7 +140,7 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
               {elsewhere > 0 && <p className="text-[11px] text-muted-foreground">Includes {formatMinutes(elsewhere)} in other workspaces</p>}
               <ul data-list className={list}>{rows.map(row)}</ul>
               <div className="flex items-center gap-2">
-                <div className="min-w-0 flex-1">{addField(c.label, c.from)}</div>
+                <div className="min-w-0 flex-1"><AddField label={c.label} date={c.from} /></div>
                 {isToday && left.some((x) => !x.repeat) && (
                   <form action={wrapUp}>
                     <input type="hidden" name="day" value={t} />
@@ -202,7 +181,7 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
             <p className="py-1 text-sm italic text-muted-foreground">Anything without a day lives here. Unfinished tasks land here when a week rolls over.</p>
           )}
           <ul data-list className={`${list} @5xl:columns-2 @5xl:gap-6 [&>li]:break-inside-avoid`}>{inbox.map(row)}</ul>
-          {addField('Notes')}
+          <AddField label="Notes" />
         </DayCard>
       </div>
 
