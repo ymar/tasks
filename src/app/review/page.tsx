@@ -4,7 +4,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { saveReview } from '../actions';
 import TaskRow from '../task-row';
-import { doneBetween, getWeek, goalCounts, listGoals, listWorkspaces, staleTasks, today, weekTasks, type Task } from '@/lib/db';
+import { doneBetween, getWeek, goalCounts, listGoals, listPriorities, listWorkspaces, staleTasks, today, weekTasks, type Task } from '@/lib/db';
+import { Priorities } from '../priorities';
 import { currentScope } from '@/lib/scope';
 import { periodLabel, periodsOfDay } from '@/lib/period';
 import { rollup, rootOf } from '@/lib/rollup';
@@ -22,6 +23,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const monday = start && isIsoDay(start) ? mondayOf(start) : addDays(mondayOf(t), -7);
   const sunday = addDays(monday, 6);
   const scope = await currentScope();
+  const prioritiesAll = await listPriorities(monday);
   const [week, done, planned, goalList, counts, stale, wsList] = await Promise.all([
     getWeek(monday), doneBetween(monday, sunday, scope), weekTasks(monday, scope), listGoals(true, scope), goalCounts(), staleTasks(2, scope), listWorkspaces(),
   ]);
@@ -67,6 +69,12 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
         </nav>
       </div>
       {week.intention && <p className="mt-4 border-l-2 border-border pl-3 italic text-muted-foreground">{week.intention}</p>}
+      {prioritiesAll.length > 0 && (
+        <div className="mt-6">
+          <Priorities monday={monday} mode="review" goals={goalList} tasks={planned}
+            priorities={prioritiesAll.filter((x) => !scope || !x.goal_id || goals.has(x.goal_id))} />
+        </div>
+      )}
 
       <dl className="mt-6 grid grid-cols-3 gap-3">
         {[

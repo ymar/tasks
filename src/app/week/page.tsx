@@ -3,7 +3,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addTask, rollOverWeek, saveDayHours, saveIntention, wrapUp } from '../actions';
 import TaskRow from '../task-row';
-import { carriedInto, dayHours, getWeek, listGoals, listTasks, listWorkspaces, today, weekTasks, type Task } from '@/lib/db';
+import { carriedInto, dayHours, getWeek, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task } from '@/lib/db';
+import { Priorities } from '../priorities';
 import { currentScope } from '@/lib/scope';
 import { periodsOfDay } from '@/lib/period';
 import { subtree } from '@/lib/rollup';
@@ -16,12 +17,13 @@ export const dynamic = 'force-dynamic';
 
 const minutes = (ts: Task[]) => ts.reduce((n, t) => n + (t.estimate ?? 0), 0);
 
-export default async function WeekPage({ searchParams }: { searchParams: Promise<{ start?: string; wrapped?: string }> }) {
-  const { start, wrapped } = await searchParams;
+export default async function WeekPage({ searchParams }: { searchParams: Promise<{ start?: string; wrapped?: string; full?: string }> }) {
+  const { start, wrapped, full } = await searchParams;
   const t = await today();
   const thisMonday = mondayOf(t);
   const monday = start && isIsoDay(start) ? mondayOf(start) : thisMonday;
   const scope = await currentScope();
+  const prioritiesAll = await listPriorities(monday);
   const [everything, week, hours, goalList, wsList, inbox, carried] = await Promise.all([
     weekTasks(monday), getWeek(monday), dayHours(), listGoals(true), listWorkspaces(), listTasks('inbox', scope),
     monday === thisMonday ? carriedInto(monday, scope) : Promise.resolve([] as Task[]),
@@ -65,6 +67,11 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
           className="h-9 min-w-0 flex-1 border-0 border-b border-border rounded-none bg-transparent px-0 text-base italic shadow-none focus-visible:ring-0 dark:bg-transparent" />
         <Button type="submit" variant="ghost" size="sm">Save</Button>
       </form>
+
+      <div className="mt-5">
+        <Priorities monday={monday} mode="plan" full={!!full} goals={goalList} tasks={tasks}
+          priorities={prioritiesAll.filter((x) => !scope || !x.goal_id || goals.get(x.goal_id)?.workspace_id === scope)} />
+      </div>
 
       {wrapped !== undefined && (
         <p role="status" className="mt-3 text-sm text-muted-foreground">Day wrapped up. {Number(wrapped) === 1 ? '1 task moved' : `${Number(wrapped) || 0} tasks moved`} to the next weekday.</p>
