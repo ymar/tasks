@@ -35,9 +35,11 @@ test('week planner: add to a day, set the intention, capacity adds up', async ({
   const id = uid();
   await page.goto('/');
   await plan(page, 'Week');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Week \d+$/);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^Week of \d+ \w+$/);
+  await expect(page.getByText(/^Week \d+ · /)).toBeVisible();
   await page.getByLabel('Intention for this week').fill(`Ship it ${id}`);
   await page.getByLabel('Intention for this week').press('Enter');
+  await page.waitForLoadState('networkidle');
   await page.reload();
   await expect(page.getByLabel('Intention for this week')).toHaveValue(`Ship it ${id}`);
 
@@ -51,6 +53,37 @@ test('week planner: add to a day, set the intention, capacity adds up', async ({
   await wed.getByLabel(`Move: Deep work ${id}`).click();
   await page.getByRole('menuitem', { name: 'Thursday' }).click();
   await expect(page.getByRole('region', { name: 'Thursday' }).locator('[data-task]', { hasText: `Deep work ${id}` })).toBeVisible();
+});
+
+test('week board: drag a task to another day, and to Notes to take its date off', async ({ page }) => {
+  const id = uid();
+  // Tall enough that every card is on screen: a drag can't scroll the page.
+  await page.setViewportSize({ width: 1280, height: 1200 });
+  await page.goto('/week');
+  const mon = page.getByRole('region', { name: 'Monday' });
+  await mon.getByLabel('Add to Monday').fill(`Drag me ${id}`);
+  await mon.getByLabel('Add to Monday').press('Enter');
+  const item = mon.locator('[data-task]', { hasText: `Drag me ${id}` });
+  await expect(item).toHaveAttribute('draggable', 'true');
+
+  const fri = page.getByRole('region', { name: 'Friday' });
+  await item.dragTo(fri);
+  await expect(fri.locator('[data-task]', { hasText: `Drag me ${id}` })).toBeVisible();
+  await expect(mon.locator('[data-task]', { hasText: `Drag me ${id}` })).toHaveCount(0);
+
+  const notes = page.getByRole('region', { name: 'Notes' });
+  await expect(fri.locator('[data-task]', { hasText: `Drag me ${id}` })).toHaveAttribute('draggable', 'true');
+  await fri.locator('[data-task]', { hasText: `Drag me ${id}` }).dragTo(notes);
+  await expect(notes.locator('[data-task]', { hasText: `Drag me ${id}` })).toBeVisible();
+  await page.goto('/?view=inbox');
+  await expect(row(page, `Drag me ${id}`)).toBeVisible();
+});
+
+test('week board: clicking empty space in a day starts adding to it', async ({ page }) => {
+  await page.goto('/week');
+  const tue = page.getByRole('region', { name: 'Tuesday' });
+  await tue.click({ position: { x: 8, y: 8 } });
+  await expect(tue.getByLabel('Add to Tuesday')).toBeFocused();
 });
 
 test('wrap up today moves what is left to the next weekday and counts a carry', async ({ page }) => {
