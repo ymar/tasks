@@ -406,44 +406,6 @@ export async function staleTasks(min = 2, scope: Scope = null): Promise<Task[]> 
   return results;
 }
 
-// ---------------------------------------------------------------- weekly priorities
-
-export interface WeekPriority {
-  id: string;
-  week_start: string;
-  title: string;
-  goal_id: string | null;
-  position: number;
-  done_at: string | null;
-}
-export const MAX_PRIORITIES = 5;
-export async function listPriorities(monday: string): Promise<WeekPriority[]> {
-  const { results } = await (await database())
-    .prepare('SELECT id, week_start, title, goal_id, position, done_at FROM week_priorities WHERE week_start = ? ORDER BY position, created_at')
-    .bind(monday)
-    .all<WeekPriority>();
-  return results;
-}
-/** Adds a priority unless the week already has the maximum. Returns false when it is full. */
-export async function addPriority(monday: string, title: string, goal_id: string | null): Promise<boolean> {
-  const d = await database();
-  const r = await d
-    .prepare(
-      `INSERT INTO week_priorities (id, week_start, title, goal_id, position, created_at)
-       SELECT ?1, ?2, ?3, ?4, COALESCE(MAX(position), -1) + 1, ?5 FROM week_priorities WHERE week_start = ?2
-       HAVING COUNT(*) < ?6`,
-    )
-    .bind(crypto.randomUUID(), monday, title, goal_id, now(), MAX_PRIORITIES)
-    .run();
-  return (r.meta.changes ?? 0) > 0;
-}
-export async function setPriorityDone(id: string, done: boolean): Promise<void> {
-  await (await database()).prepare('UPDATE week_priorities SET done_at = ? WHERE id = ?').bind(done ? now() : null, id).run();
-}
-export async function removePriority(id: string): Promise<void> {
-  await (await database()).prepare('DELETE FROM week_priorities WHERE id = ?').bind(id).run();
-}
-
 // ---------------------------------------------------------------- search
 
 export interface SearchQuery {

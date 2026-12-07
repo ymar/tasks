@@ -2,9 +2,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addTask, wrapUp } from './actions';
 import TaskRow from './task-row';
-import { VIEWS, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task, type View } from '@/lib/db';
-import { Priorities } from './priorities';
-import { mondayOf } from '@/lib/week';
+import { VIEWS, listGoals, listTasks, listWorkspaces, today, type Task, type View } from '@/lib/db';
 import { currentScope } from '@/lib/scope';
 import { addDays, dayLabel } from '@/lib/format';
 
@@ -25,10 +23,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
   const scope = await currentScope();
   const [tasks, t, goalList, wsList] = await Promise.all([listTasks(view, scope), today(), listGoals(true), listWorkspaces()]);
   const goals = new Map(goalList.map((g) => [g.id, g]));
-  // Today shows the week's priorities above the day, so the day gets planned against them.
-  const monday = mondayOf(t);
-  const [prioritiesAll, thisWeek] = view === 'today' ? await Promise.all([listPriorities(monday), weekTasks(monday, scope)]) : [[], []];
-  const priorities = prioritiesAll.filter((x) => !scope || !x.goal_id || goals.get(x.goal_id)?.workspace_id === scope);
   const workspaces = new Map(wsList.map((w) => [w.id, w]));
   // Under "All workspaces" each row says where it belongs.
   const row = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} workspace={scope ? undefined : workspaces.get(x.workspace_id)} />;
@@ -50,9 +44,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
           </form>
         )}
       </div>
-      {priorities.length > 0 && (
-        <div className="mt-5"><Priorities monday={monday} mode="glance" goals={goalList} tasks={thisWeek} priorities={priorities} /></div>
-      )}
       {wrapped !== undefined && view === 'today' && (
         <p role="status" className="mt-3 text-sm text-muted-foreground">Day wrapped up. {Number(wrapped) === 1 ? '1 task moved' : `${Number(wrapped) || 0} tasks moved`} to the next weekday.</p>
       )}

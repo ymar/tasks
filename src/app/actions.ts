@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import {
-  DEFAULT_WORKSPACE, addBlocker, addPriority, addStep, createGoal, promoteStep, removeBlocker, removePriority, removeStep, renameStep, setPriorityDone, setStepDone, createTask, getGoal, listGoals, listWorkspaces, moveTask, removeTask, rollOver, saveWeek, setDayHours,
+  DEFAULT_WORKSPACE, addBlocker, addStep, createGoal, promoteStep, removeBlocker, removeStep, renameStep, setStepDone, createTask, getGoal, listGoals, listWorkspaces, moveTask, removeTask, rollOver, saveWeek, setDayHours,
   setDone, today, updateGoal, updateTask, wrapUpDay, type Goal, type Priority,
 } from '@/lib/db';
 import { GOAL_COLORS, takeGoalTag, takeWorkspaceTag } from '@/lib/goals';
@@ -238,27 +238,5 @@ export async function addBlockerAction(form: FormData) {
 }
 export async function removeBlockerAction(form: FormData) {
   await removeBlocker(text(form, 'task_id'), text(form, 'blocker_id'));
-  revalidatePath('/', 'layout');
-}
-
-/** Weekly priorities: 3 to 5 per week, each usually serving a goal. */
-export async function addWeekPriority(form: FormData) {
-  const start = day(text(form, 'start'));
-  const title = text(form, 'title').slice(0, 200);
-  if (!start || !title) return;
-  const gid = text(form, 'goal_id');
-  const goal = gid ? await getGoal(gid) : null;
-  const ok = await addPriority(mondayOf(start), title, goal?.id ?? null);
-  revalidatePath('/', 'layout');
-  if (!ok) redirect(`/week?start=${mondayOf(start)}&full=1`);
-}
-
-export async function toggleWeekPriority(form: FormData) {
-  await setPriorityDone(text(form, 'id'), text(form, 'done') === '1');
-  revalidatePath('/', 'layout');
-}
-
-export async function deleteWeekPriority(form: FormData) {
-  await removePriority(text(form, 'id'));
   revalidatePath('/', 'layout');
 }
