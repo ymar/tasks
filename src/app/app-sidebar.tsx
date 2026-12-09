@@ -3,7 +3,7 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Inbox, LayoutGrid, Search, Sun, Target } from 'lucide-react';
+import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Inbox, LayoutGrid, Search, Settings, Sun, Target } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
@@ -25,6 +25,7 @@ const PLAN = [
   { href: '/review', label: 'Review', icon: ClipboardCheck },
   { href: '/archive', label: 'Archive', icon: Archive },
   { href: '/search', label: 'Search', icon: Search },
+  { href: '/settings', label: 'Settings', icon: Settings },
 ] as const;
 
 type Counts = { today: number; inbox: number };
