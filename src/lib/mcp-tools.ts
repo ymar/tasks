@@ -21,6 +21,7 @@ import {
   saveWeek,
   searchTasks,
   setDone,
+  setIced,
   today,
   updateTask,
   weekTasks,
@@ -56,6 +57,7 @@ function shape(t: Task, goals: Map<string, Goal>) {
     goal: t.goal_id ? { id: t.goal_id, name: goals.get(t.goal_id)?.path ?? null } : null,
     workspace: t.workspace_id,
     done_at: t.done_at,
+    ...(t.iced_at ? { iced: true } : {}),
     ...(t.carries ? { carried: t.carries } : {}),
   };
 }
@@ -96,7 +98,15 @@ const taskFields = {
   estimate_minutes: z.number().int().positive().max(14 * 24 * 60).nullable().optional(),
   repeat: REPEAT.nullable().optional().describe('Repeats from its date. A repeating task without a date starts today'),
   goal_id: z.string().nullable().optional().describe('Goal id from list_goals'),
+  icebox: z
+    .boolean()
+    .optional()
+    .describe('true parks it in the Icebox (someday, not committed to; clears date, time and deadline). false takes it out, back to the Inbox. Giving it a date or deadline also takes it out'),
 };
+/** An Icebox task has no day: a date or deadline and icebox: true contradict each other. */
+function checkIcebox(a: { icebox?: boolean; date?: string | null; deadline?: string | null; repeat?: string | null }) {
+  if (a.icebox && (a.date || a.deadline || a.repeat)) throw new ToolError('An Icebox task has no date, deadline or repeat. Drop those, or leave icebox out.');
+}
 
 export function buildMcpServer(): McpServer {
   const server = new McpServer(
@@ -113,7 +123,7 @@ export function buildMcpServer(): McpServer {
     {
       title: 'List tasks',
       description:
-        'Open tasks in one view. today: planned or due today or earlier (overdue included). week: the next 7 days after today. inbox: no date and no deadline. scheduled: everything after today. done: the 50 most recently finished.',
+        'Open tasks in one view. today: planned or due today or earlier (overdue included). week: the next 7 days after today. inbox: no date and no deadline, not iced. icebox: parked someday tasks (most recently parked first). scheduled: everything after today. done: the 50 most recently finished.',
       inputSchema: { view: z.enum(VIEWS).default('today'), workspace: WORKSPACE.optional().describe('Only this workspace; omit for all') },
       annotations: { readOnlyHint: true },
     },
@@ -158,12 +168,13 @@ export function buildMcpServer(): McpServer {
     'create_task',
     {
       title: 'Create a task',
-      description: 'Add a task. Without a date or deadline it lands in the Inbox.',
+      description: 'Add a task. Without a date or deadline it lands in the Inbox; with icebox: true it is parked in the Icebox instead.',
       inputSchema: { title: z.string().trim().min(1).max(500), ...taskFields, workspace: WORKSPACE.optional().describe('Defaults to the goal\'s workspace, else "personal"') },
     },
     (a) =>
       run(async () => {
         await checkRefs(a);
+        checkIcebox(a);
         if (a.time && !a.date) throw new ToolError('A time needs a date.');
         const goal = a.goal_id ? await getGoal(a.goal_id) : null;
         const id = await createTask({
@@ -177,6 +188,7 @@ export function buildMcpServer(): McpServer {
           workspace_id: a.workspace ?? goal?.workspace_id,
         });
         if (a.notes || a.deadline) await updateTask(id, { notes: a.notes ?? '', deadline: a.deadline ?? null });
+        if (a.icebox) await setIced(id, true);
         return shape((await getTask(id))!, await goalMap());
       }),
   );
@@ -189,18 +201,23 @@ export function buildMcpServer(): McpServer {
       inputSchema: { id: z.string(), title: z.string().trim().min(1).max(500).optional(), ...taskFields, workspace: WORKSPACE.optional() },
       annotations: { idempotentHint: true },
     },
-    ({ id, estimate_minutes, workspace, ...rest }) =>
+    ({ id, estimate_minutes, workspace, icebox, ...rest }) =>
       run(async () => {
         const current = await mustGetTask(id);
         await checkRefs({ goal_id: rest.goal_id, workspace });
+        checkIcebox({ icebox, ...rest });
         const patch: TaskPatch = { ...rest } as TaskPatch;
         if (estimate_minutes !== undefined) patch.estimate = estimate_minutes;
         if (workspace !== undefined) patch.workspace_id = workspace;
         const date = 'date' in patch ? patch.date : current.date;
         const time = 'time' in patch ? patch.time : current.time;
-        if (time && !date) throw new ToolError('A time needs a date. Clear the time too, or keep a date.');
+        if (time && !date && !icebox) throw new ToolError('A time needs a date. Clear the time too, or keep a date.');
+        if (icebox && current.repeat && !('repeat' in patch && patch.repeat === null)) throw new ToolError('A repeating task can\'t go to the Icebox. Pass repeat: null too.');
         if (patch.repeat && !date) patch.date = await today();
         await updateTask(id, patch);
+        // Out of the Icebox without a day goes back to the Inbox; a date or deadline already took it out.
+        if (icebox === true) await setIced(id, true);
+        else if (icebox === false && current.iced_at && !patch.date && !patch.deadline) await setIced(id, false);
         return shape((await getTask(id))!, await goalMap());
       }),
   );

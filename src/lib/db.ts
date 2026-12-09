@@ -20,6 +20,8 @@ export interface Task {
   workspace_id: string;
   carries: number;
   done_at: string | null;
+  /** Set while the task sits in the Icebox (no date, not committed to). */
+  iced_at: string | null;
   created_at: string;
   /** Steps on this task, and how many are ticked. */
   steps: number;
@@ -27,10 +29,10 @@ export interface Task {
   /** Open tasks this one waits on. Above 0 means blocked. */
   blocked_by: number;
 }
-export const VIEWS = ['today', 'week', 'inbox', 'scheduled', 'done'] as const;
+export const VIEWS = ['today', 'week', 'inbox', 'icebox', 'scheduled', 'done'] as const;
 export type View = (typeof VIEWS)[number];
 
-const COLUMNS = 'id, title, notes, priority, date, time, deadline, estimate, repeat, goal_id, workspace_id, carries, done_at, created_at, ' + [
+const COLUMNS = 'id, title, notes, priority, date, time, deadline, estimate, repeat, goal_id, workspace_id, carries, done_at, iced_at, created_at, ' + [
   '(SELECT COUNT(*) FROM subtasks s WHERE s.task_id = tasks.id) AS steps',
   '(SELECT COUNT(*) FROM subtasks s WHERE s.task_id = tasks.id AND s.done_at IS NOT NULL) AS steps_done',
   '(SELECT COUNT(*) FROM task_blockers b JOIN tasks bt ON bt.id = b.blocker_id WHERE b.task_id = tasks.id AND bt.done_at IS NULL AND bt.deleted_at IS NULL) AS blocked_by',
@@ -62,7 +64,10 @@ const byUrgency = (a: Task, b: Task) =>
   (a.time ?? '99').localeCompare(b.time ?? '99') ||
   a.created_at.localeCompare(b.created_at);
 
-/** The tasks of one view. Today: planned or due today or earlier. Inbox: no date and no deadline. */
+/**
+ * The tasks of one view. Today: planned or due today or earlier. Inbox: no date and no deadline.
+ * Icebox: parked someday tasks (no date either), most recently parked first.
+ */
 export async function listTasks(view: View, scope: Scope = null): Promise<Task[]> {
   const d = await database();
   const t = await today();
@@ -72,15 +77,16 @@ export async function listTasks(view: View, scope: Scope = null): Promise<Task[]
   const q = {
     today: `SELECT ${COLUMNS} FROM tasks WHERE ${open} AND (date <= ?1 OR deadline <= ?1)`,
     week: `SELECT ${COLUMNS} FROM tasks WHERE ${open} AND COALESCE(date, deadline) > ?1 AND COALESCE(date, deadline) <= ?2`,
-    inbox: `SELECT ${COLUMNS} FROM tasks WHERE ${open} AND date IS NULL AND deadline IS NULL`,
+    inbox: `SELECT ${COLUMNS} FROM tasks WHERE ${open} AND date IS NULL AND deadline IS NULL AND iced_at IS NULL`,
+    icebox: `SELECT ${COLUMNS} FROM tasks WHERE ${open} AND iced_at IS NOT NULL ORDER BY iced_at DESC`,
     scheduled: `SELECT ${COLUMNS} FROM tasks WHERE ${open} AND COALESCE(date, deadline) > ?1`,
     done: `SELECT ${COLUMNS} FROM tasks WHERE deleted_at IS NULL AND done_at IS NOT NULL${w.sql} ORDER BY done_at DESC LIMIT 50`,
   }[view];
   const { results } = await d.prepare(q).bind(...params, ...w.args).all<Task>();
-  return view === 'done' ? results : results.sort(byUrgency);
+  return view === 'done' || view === 'icebox' ? results : results.sort(byUrgency);
 }
 
-export async function counts(scope: Scope = null): Promise<Record<'today' | 'inbox', number>> {
+export async function counts(scope: Scope = null): Promise<Record<'today' | 'inbox' | 'icebox', number>> {
   const d = await database();
   const t = await today();
   const w = ws(scope, 2);
@@ -88,12 +94,13 @@ export async function counts(scope: Scope = null): Promise<Record<'today' | 'inb
     .prepare(
       `SELECT
          SUM(date <= ?1 OR deadline <= ?1) AS today,
-         SUM(date IS NULL AND deadline IS NULL) AS inbox
+         SUM(date IS NULL AND deadline IS NULL AND iced_at IS NULL) AS inbox,
+         SUM(iced_at IS NOT NULL) AS icebox
        FROM tasks WHERE deleted_at IS NULL AND done_at IS NULL${w.sql}`,
     )
     .bind(t, ...w.args)
-    .first<{ today: number | null; inbox: number | null }>();
-  return { today: r?.today ?? 0, inbox: r?.inbox ?? 0 };
+    .first<{ today: number | null; inbox: number | null; icebox: number | null }>();
+  return { today: r?.today ?? 0, inbox: r?.inbox ?? 0, icebox: r?.icebox ?? 0 };
 }
 
 export async function getTask(id: string): Promise<Task | null> {
@@ -139,9 +146,11 @@ export async function updateTask(id: string, patch: TaskPatch): Promise<void> {
   const keys = FIELDS.filter((k) => k in patch);
   if (!keys.length) return;
   const d = await database();
+  // A task that gets a day or a deadline is committed to again: it leaves the Icebox.
+  const thaw = patch.date || patch.deadline ? ', iced_at = NULL' : '';
   // Column names come from the fixed list above, never from input.
   await d
-    .prepare(`UPDATE tasks SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ? AND deleted_at IS NULL`)
+    .prepare(`UPDATE tasks SET ${keys.map((k) => `${k} = ?`).join(', ')}${thaw}, updated_at = ? WHERE id = ? AND deleted_at IS NULL`)
     .bind(...keys.map((k) => patch[k] ?? null), now(), id)
     .run();
 }
@@ -169,10 +178,29 @@ export async function removeTask(id: string): Promise<void> {
   await d.prepare('UPDATE tasks SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').bind(now(), now(), id).run();
 }
 
-/** Where a quick move puts a task: today, tomorrow, a given day, or no date at all (someday, back to the Inbox). */
-export async function moveTask(id: string, to: 'today' | 'tomorrow' | 'someday' | `${number}-${number}-${number}`): Promise<void> {
+export type MoveTarget = 'today' | 'tomorrow' | 'someday' | 'icebox' | `${number}-${number}-${number}`;
+/**
+ * Where a quick move puts a task: today, tomorrow, a given day, no date at all ("someday": the Inbox),
+ * or the Icebox.
+ */
+export async function moveTask(id: string, to: MoveTarget): Promise<void> {
+  if (to === 'icebox') return setIced(id, true);
+  if (to === 'someday') return setIced(id, false);
   const t = await today();
-  await updateTask(id, { date: to === 'today' ? t : to === 'tomorrow' ? addDays(t, 1) : to === 'someday' ? null : to });
+  await updateTask(id, { date: to === 'today' ? t : to === 'tomorrow' ? addDays(t, 1) : to });
+}
+
+/**
+ * Park a task in the Icebox, or take it out again (back to the Inbox, undated).
+ * Parking drops its day, time and deadline: a task with a date isn't "someday". Repeating tasks
+ * aren't offered the Icebox (they need a day to repeat from).
+ */
+export async function setIced(id: string, iced: boolean): Promise<void> {
+  const at = now();
+  const sql = iced
+    ? 'UPDATE tasks SET date = NULL, time = NULL, deadline = NULL, iced_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL'
+    : 'UPDATE tasks SET date = NULL, iced_at = NULL, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL';
+  await (await database()).prepare(sql).bind(at, id).run();
 }
 
 

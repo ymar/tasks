@@ -68,7 +68,7 @@ export default function TaskRow({ task: t, today, goal, workspace, days, compact
         {t.date && !compact && <span className={late ? 'text-destructive' : ''}>{shortDate(t.date)}</span>}
         {t.deadline && <span className={late ? 'text-destructive' : ''}>due {shortDate(t.deadline)}</span>}
       </span>
-      {!done && <MoveMenu id={t.id} title={t.title} days={days} />}
+      {!done && <MoveMenu id={t.id} title={t.title} days={days} iced={!!t.iced_at} repeats={!!t.repeat} />}
     </li>
   );
 }

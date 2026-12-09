@@ -157,7 +157,7 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
       {stale.length > 0 && (
         <section aria-label="Keep pushing" className="mt-8">
           <h2 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">You keep pushing these</h2>
-          <p className="mb-2 text-sm text-muted-foreground">Do it, give it a day, send it to someday, or delete it.</p>
+          <p className="mb-2 text-sm text-muted-foreground">Do it, give it a day, park it in the Icebox, or delete it.</p>
           <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{stale.map(row)}</ul>
         </section>
       )}

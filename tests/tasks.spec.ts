@@ -47,7 +47,7 @@ test('ticking moves a task to Done, and it can be reopened', async ({ page }) =>
   await expect(row(page, `Tick ${id}`)).toBeVisible();
 });
 
-test('move to tomorrow shows under Scheduled, someday returns it to the Inbox', async ({ page }) => {
+test('move to tomorrow shows under Scheduled, "no date" returns it to the Inbox', async ({ page }) => {
   const id = uid();
   await add(page, `Later ${id} today`);
   await row(page, `Later ${id}`).getByLabel(`Move: Later ${id}`).click();
@@ -56,9 +56,52 @@ test('move to tomorrow shows under Scheduled, someday returns it to the Inbox', 
   await view(page, 'Scheduled');
   await expect(row(page, `Later ${id}`)).toBeVisible();
   await row(page, `Later ${id}`).getByLabel(`Move: Later ${id}`).click();
-  await page.getByRole('menuitem', { name: /Someday/ }).click();
+  await page.getByRole('menuitem', { name: 'Inbox (no date)' }).click();
   await view(page, 'Inbox');
   await expect(row(page, `Later ${id}`)).toBeVisible();
+});
+
+test('the Icebox parks a task out of the Inbox, and it can come back to the Inbox or a day', async ({ page }) => {
+  const id = uid();
+  await add(page, `Ice ${id}`);
+  await add(page, `Thaw ${id}`);
+  await view(page, 'Inbox');
+  for (const t of [`Ice ${id}`, `Thaw ${id}`]) {
+    await row(page, t).getByLabel(`Move: ${t}`).click();
+    await page.getByRole('menuitem', { name: 'Icebox (someday)' }).click();
+    await expect(row(page, t)).toHaveCount(0);
+  }
+  await view(page, 'Icebox');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Icebox');
+  await expect(row(page, `Ice ${id}`)).toBeVisible();
+  // Already iced: the menu doesn't offer the Icebox again.
+  await row(page, `Ice ${id}`).getByLabel(`Move: Ice ${id}`).click();
+  await expect(page.getByRole('menuitem', { name: 'Icebox (someday)' })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'Inbox (no date)' }).click();
+  await expect(row(page, `Ice ${id}`)).toHaveCount(0);
+  await row(page, `Thaw ${id}`).getByLabel(`Move: Thaw ${id}`).click();
+  await page.getByRole('menuitem', { name: 'Today' }).click();
+  await expect(row(page, `Thaw ${id}`)).toHaveCount(0);
+  await view(page, 'Inbox');
+  await expect(row(page, `Ice ${id}`)).toBeVisible();
+  await view(page, 'Today');
+  await expect(row(page, `Thaw ${id}`)).toBeVisible();
+});
+
+test('adding from the Icebox parks the task there; a day in the title does not', async ({ page }) => {
+  const id = uid();
+  await view(page, 'Icebox');
+  await expect(page.getByLabel('New task')).toHaveAttribute('placeholder', /someday/);
+  await add(page, `Someday ${id}`);
+  await add(page, `Soon ${id} today`);
+  await expect(row(page, `Someday ${id}`)).toBeVisible();
+  await expect(row(page, `Soon ${id}`)).toHaveCount(0);
+  await row(page, `Someday ${id}`).getByRole('link', { name: `Someday ${id}` }).click();
+  await expect(page.locator('[data-iced-note]')).toBeVisible();
+  await view(page, 'Inbox');
+  await expect(row(page, `Someday ${id}`)).toHaveCount(0);
+  await view(page, 'Today');
+  await expect(row(page, `Soon ${id}`)).toBeVisible();
 });
 
 test('edit a task, then delete it', async ({ page }) => {

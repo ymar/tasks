@@ -37,6 +37,9 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
             Blocked: waiting on {openBlockers.length === 1 ? <Link href={`/task/${openBlockers[0].id}`} className="underline">{openBlockers[0].title}</Link> : `${openBlockers.length} tasks`}.
           </p>
         )}
+        {t.iced_at && !t.done_at && (
+          <p className="text-sm text-muted-foreground" data-iced-note>In the Icebox. Give it a day or a deadline to take it out.</p>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5"><Label htmlFor="f-date">Planned for</Label><Input type="date" id="f-date" name="date" defaultValue={t.date ?? ''} /></div>
           <div className="space-y-1.5"><Label htmlFor="f-time">Time</Label><Input id="f-time" name="time" defaultValue={t.time ?? ''} placeholder="2pm or 14:00" /></div>

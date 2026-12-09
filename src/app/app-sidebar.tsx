@@ -3,7 +3,7 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Inbox, LayoutGrid, Search, Sun, Target } from 'lucide-react';
+import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Inbox, LayoutGrid, Search, Snowflake, Sun, Target } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
@@ -15,6 +15,7 @@ const ITEMS = [
   { view: 'today', label: 'Today', icon: Sun },
   { view: 'week', label: 'Next 7 days', icon: CalendarRange },
   { view: 'inbox', label: 'Inbox', icon: Inbox },
+  { view: 'icebox', label: 'Icebox', icon: Snowflake },
   { view: 'scheduled', label: 'Scheduled', icon: CalendarDays },
   { view: 'done', label: 'Done', icon: Check },
 ] as const;
@@ -27,7 +28,7 @@ const PLAN = [
   { href: '/search', label: 'Search', icon: Search },
 ] as const;
 
-type Counts = { today: number; inbox: number };
+type Counts = { today: number; inbox: number; icebox: number };
 export type SidebarGoal = { id: string; name: string; color: number; top?: boolean };
 
 export function AppSidebar({ counts, goals, workspaces, scope }: { counts: Counts; goals: SidebarGoal[]; workspaces: SidebarWorkspace[]; scope: string }) {
@@ -73,7 +74,7 @@ function NavItems({ counts }: { counts: Counts }) {
             <nav aria-label="Views"><SidebarMenu>
               {ITEMS.map(({ view: k, label, icon: Icon }) => {
                 const active = path === '/' && view === k;
-                const n = k === 'today' || k === 'inbox' ? counts[k] : 0;
+                const n = k === 'today' || k === 'inbox' || k === 'icebox' ? counts[k] : 0;
                 return (
                   <SidebarMenuItem key={k}>
                     <SidebarMenuButton isActive={active} render={<Link href={`/?view=${k}`} aria-current={active ? 'page' : undefined} />}>

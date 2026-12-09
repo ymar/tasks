@@ -5,7 +5,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import {
   DEFAULT_WORKSPACE, addBlocker, addPriority, addStep, createGoal, promoteStep, removeBlocker, removePriority, removeStep, renameStep, setPriorityDone, setStepDone, createTask, getGoal, listGoals, listWorkspaces, moveTask, removeTask, rollOver, saveWeek, setDayHours,
-  setDone, today, updateGoal, updateTask, wrapUpDay, type Goal, type Priority,
+  setDone, setIced, today, updateGoal, updateTask, wrapUpDay, type Goal, type MoveTarget, type Priority,
 } from '@/lib/db';
 import { GOAL_COLORS, takeGoalTag, takeWorkspaceTag } from '@/lib/goals';
 import { SCOPE_COOKIE, currentScope } from '@/lib/scope';
@@ -37,7 +37,7 @@ export async function addTask(form: FormData) {
   const workspace_id = goals.find((x) => x.id === goal_id)?.workspace_id ?? w.workspaceId ?? scope ?? DEFAULT_WORKSPACE;
   const r = parseRepeat(w.title);
   const t = parseTaskTitle(r.title, now);
-  await createTask({
+  const id = await createTask({
     title: t.title || raw,
     priority: prio(t.priority ?? ''),
     // A repeating task needs a date to repeat from; default to today.
@@ -48,6 +48,8 @@ export async function addTask(form: FormData) {
     goal_id,
     workspace_id,
   });
+  // Added from the Icebox view: park it there, unless the title gave it a day.
+  if (text(form, 'icebox') === '1' && !t.date && !r.repeat && !day(text(form, 'date'))) await setIced(id, true);
   revalidatePath('/', 'layout');
 }
 
@@ -58,8 +60,8 @@ export async function toggleDone(form: FormData) {
 
 export async function move(form: FormData) {
   const to = text(form, 'to');
-  if (to === 'today' || to === 'tomorrow' || to === 'someday') await moveTask(text(form, 'id'), to);
-  else if (isIsoDay(to)) await moveTask(text(form, 'id'), to as `${number}-${number}-${number}`);
+  if (to === 'today' || to === 'tomorrow' || to === 'someday' || to === 'icebox') await moveTask(text(form, 'id'), to);
+  else if (isIsoDay(to)) await moveTask(text(form, 'id'), to as MoveTarget);
   revalidatePath('/', 'layout');
 }
 
