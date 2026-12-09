@@ -2,7 +2,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addTask, wrapUp } from './actions';
 import TaskRow from './task-row';
-import { VIEWS, dayHours, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task, type View } from '@/lib/db';
+import { VIEWS, cf, dayHours, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task, type View } from '@/lib/db';
 import { Priorities } from './priorities';
 import { mondayOf } from '@/lib/week';
 import { currentScope } from '@/lib/scope';
@@ -10,6 +10,8 @@ import { addDays, dayLabel } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
 import { DayCard } from './week/day-card';
 import { AddField, CARD, CardDate, LIST, fmt } from './week/board';
+import { readCalendars } from '@/lib/calendar';
+import { Agenda, CapacityBar, DayEvents, visibleEvents } from './calendar-events';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,6 +35,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
   const [prioritiesAll, thisWeek] = view === 'today' ? await Promise.all([listPriorities(monday), weekTasks(monday, scope)]) : [[], []];
   const priorities = prioritiesAll.filter((x) => !scope || !x.goal_id || goals.get(x.goal_id)?.workspace_id === scope);
   const workspaces = new Map(wsList.map((w) => [w.id, w]));
+  // Calendars: today's agenda on Today, busy time and events on Next 7 days.
+  const withCalendar = view === 'today' || view === 'week';
+  const [calendar, env] = withCalendar ? await Promise.all([readCalendars(t, addDays(t, 7)), cf()]) : [null, null];
+  const tz = env?.TIMEZONE || 'UTC';
+  const wsNames = scope ? undefined : new Map(wsList.map((w) => [w.id, w.name]));
   // Under "All workspaces" each row says where it belongs.
   const row = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} workspace={scope ? undefined : workspaces.get(x.workspace_id)} />;
   const openToday = view === 'today' && tasks.some((x) => !x.repeat && x.date && x.date <= t);
@@ -72,6 +79,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
       {wrapped !== undefined && view === 'today' && (
         <p role="status" className="mt-3 text-sm text-muted-foreground">Day wrapped up. {Number(wrapped) === 1 ? '1 task moved' : `${Number(wrapped) || 0} tasks moved`} to the next weekday.</p>
       )}
+      {view === 'today' && calendar && (
+        <Agenda events={visibleEvents(calendar.days.get(t), scope)} busy={calendar.days.get(t)?.busy ?? 0} tz={tz} workspaces={wsNames} />
+      )}
       {!board && <form action={addTask} className="mt-6 flex gap-2">
         <Input name="title" required autoFocus autoComplete="off" aria-label="New task" placeholder="New task… try “Call Julie !! friday 2pm 30m”" className="h-9 min-w-0 flex-1" />
         <Button type="submit" size="lg">Add</Button>
@@ -83,7 +93,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
             const rows = groups.get(d) ?? [];
             const used = rows.reduce((n, x) => n + (x.estimate ?? 0), 0);
             const weekend = [0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay());
-            const cap = hours * 60;
+            const busy = weekend ? 0 : Math.min(calendar?.days.get(d)?.busy ?? 0, hours * 60);
+            const cap = hours * 60 - busy;
             const over = !weekend && used > cap;
             const name = fmt(d, { weekday: 'long' });
             return (
@@ -91,15 +102,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
                 <header className="flex items-end justify-between gap-2 pb-2">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <h2 className="text-[11px] font-semibold uppercase tracking-[0.09em] text-muted-foreground">{name}</h2>
-                    <span className={`whitespace-nowrap text-xs tabular-nums ${over ? 'font-medium text-destructive' : 'text-muted-foreground'}`} title={weekend ? 'Estimated time planned' : "Estimated time planned against the day's hours"}>
+                    <span className={`whitespace-nowrap text-xs tabular-nums ${over ? 'font-medium text-destructive' : 'text-muted-foreground'}`} title={weekend ? 'Estimated time planned' : `Estimated time planned against the day's hours${busy ? ` minus ${formatMinutes(busy)} of meetings` : ''}`}>
                       {weekend ? (used ? formatMinutes(used) : '\u00a0') : `${formatMinutes(used).replace(/^0m$/, '0h')} / ${formatMinutes(cap)}`}
                     </span>
                   </div>
                   <CardDate from={d} to={d} month={d === next7[0] || d.endsWith('-01')} />
                 </header>
-                <div className="mb-1.5 h-px bg-border" aria-hidden="true">
-                  {!weekend && used > 0 && <div className={`h-0.5 -translate-y-px rounded-full ${over ? 'bg-destructive' : 'bg-foreground/50'}`} style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />}
-                </div>
+                {weekend ? <div className="mb-1.5 h-px bg-border" aria-hidden="true" /> : <CapacityBar busy={busy} used={used} hours={hours * 60} over={over} />}
+                <DayEvents events={visibleEvents(calendar?.days.get(d), scope)} busy={busy} tz={tz} workspaces={wsNames} />
                 <ul data-list className={`${LIST} -mx-2 min-h-0 overflow-y-auto px-2`}>{rows.map(boardRow)}</ul>
                 <AddField label={name} date={d} />
               </DayCard>

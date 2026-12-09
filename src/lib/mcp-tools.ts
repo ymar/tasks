@@ -31,6 +31,8 @@ import {
 import { subtree } from './rollup';
 import { REPEATS } from './task-logic';
 import { mondayOf, weekRange } from './week';
+import { readCalendars } from './calendar';
+import { addDays } from './format';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 const TIME = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24h)');
@@ -284,12 +286,14 @@ export function buildMcpServer(): McpServer {
         const t = await today();
         const monday = mondayOf(date ?? t);
         const scope = workspace ?? null;
-        const [week, tasks, carried, goals, hours, priorities] = await Promise.all([getWeek(monday), weekTasks(monday, scope), carriedInto(monday, scope), goalMap(), dayHours(), listPriorities(monday)]);
+        const [week, tasks, carried, goals, hours, priorities, calendar] = await Promise.all([getWeek(monday), weekTasks(monday, scope), carriedInto(monday, scope), goalMap(), dayHours(), listPriorities(monday), readCalendars(monday, addDays(monday, 6))]);
         return {
           today: t,
           week: { start: monday, range: weekRange(monday), intention: week.intention, review_notes: week.review_notes, reviewed: !!week.reviewed_at },
           priorities: priorities.map((p) => ({ id: p.id, title: p.title, goal: p.goal_id ? (goals.get(p.goal_id)?.path ?? p.goal_id) : null, done: !!p.done_at })),
           day_capacity_hours: hours,
+          // Busy minutes in working hours per day from the linked calendars; they come off day_capacity_hours.
+          calendar_busy_minutes: Object.fromEntries([...calendar.days].map(([d, c]) => [d, c.busy])),
           tasks: tasks.map((x) => shape(x, goals)),
           carried_in: carried.map((x) => shape(x, goals)),
         };
