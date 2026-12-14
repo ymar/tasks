@@ -7,8 +7,16 @@ test.beforeEach(async ({ page }) => {
   page.on('pageerror', (e) => { throw e; });
 });
 
+/** Ctrl+Shift+N, again if the page wasn't hydrated yet the first time. */
+async function openDialog(page: Page) {
+  await expect(async () => {
+    await page.keyboard.press('Control+Shift+N');
+    await expect(page.getByRole('combobox', { name: 'Object type', exact: true })).toBeVisible({ timeout: 1000 });
+  }).toPass();
+}
+
 async function newObject(page: Page, type: string, name: string) {
-  await page.keyboard.press('Control+Shift+N');
+  await openDialog(page);
   await page.getByRole('combobox', { name: 'Object type', exact: true }).fill(type);
   await page.keyboard.press('Enter');
   await page.getByLabel(`Name of the new ${type.toLowerCase()}`).fill(name);
@@ -107,4 +115,21 @@ test('custom type: add a type and a property, create from the sidebar, see it in
   await expect(page.locator('tr', { hasText: `Arrival ${id}` })).toContainText('Want to');
   // A type with objects can't be deleted.
   await expect(page.getByRole('button', { name: 'Delete type' })).toBeDisabled();
+});
+
+test('a new type straight from Ctrl+Shift+N, and the sidebar links to New type', async ({ page }) => {
+  const id = uid();
+  await page.goto('/?view=today');
+  await openDialog(page);
+  await page.getByRole('combobox', { name: 'Object type', exact: true }).fill(`Recipe${id}`);
+  await page.getByRole('option', { name: `Create type “Recipe${id}”` }).click();
+  await expect(page.getByTestId('new-object-type')).toContainText(`Recipe${id}`);
+  await page.getByLabel(`Name of the new recipe${id}`).fill(`Pancakes ${id}`);
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel(`Recipe${id} name`)).toHaveValue(`Pancakes ${id}`);
+  await expect(page.getByRole('navigation', { name: 'Objects' })).toContainText(`Recipe${id}s`);
+
+  await page.getByRole('navigation', { name: 'Objects' }).getByRole('link', { name: 'New type' }).click();
+  await expect(page).toHaveURL(/\/types#new-type$/);
+  await expect(page.getByRole('button', { name: 'Add type' })).toBeVisible();
 });

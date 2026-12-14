@@ -3,9 +3,11 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus } from 'lucide-react';
-import { createObjectAction } from './actions';
+import { createObjectAction, createTypeAction } from './actions';
 
 export type ClientType = { id: string; name: string; plural: string; icon: string };
+
+type Choice = { kind: 'type'; type: ClientType } | { kind: 'new'; name: string } | { kind: 'page' };
 
 const EVENT = 'tasks:new-object';
 /** Open the create dialog from anywhere, optionally with the type already picked. */
@@ -49,15 +51,32 @@ export function NewObjectDialog({ types }: { types: ClientType[] }) {
     };
   }, []);
 
-  const shown = useMemo(() => {
+  // The type list, then a way to make a new type: "Create type “Film”" for a name that isn't a
+  // type yet, or "New type…" (the Object types page) when nothing is typed.
+  // Back to the input once a new type is made (it's disabled while that runs).
+  useEffect(() => { if (!pending && dialog.current?.open) input.current?.focus(); }, [pending, type]);
+
+  const shown = useMemo<Choice[]>(() => {
     const s = q.trim().toLowerCase();
-    return types.filter((t) => !s || t.name.toLowerCase().includes(s) || t.plural.toLowerCase().includes(s));
+    const list: Choice[] = types.filter((t) => !s || t.name.toLowerCase().includes(s) || t.plural.toLowerCase().includes(s)).map((t) => ({ kind: 'type', type: t }));
+    const exact = types.some((t) => t.name.toLowerCase() === s || t.plural.toLowerCase() === s);
+    if (!s) list.push({ kind: 'page' });
+    else if (!exact) list.push({ kind: 'new', name: q.trim() });
+    return list;
   }, [q, types]);
 
   const pick = (t: ClientType) => {
     setType(t);
     setQ('');
     input.current?.focus();
+  };
+  const choose = (c: Choice) => {
+    if (c.kind === 'type') return pick(c.type);
+    if (c.kind === 'page') { dialog.current?.close(); router.push('/types#new-type'); return; }
+    start(async () => {
+      const t = await createTypeAction(c.name);
+      if (t) { pick(t); router.refresh(); }
+    });
   };
   const create = () => {
     const title = q.trim();
@@ -73,7 +92,7 @@ export function NewObjectDialog({ types }: { types: ClientType[] }) {
     if (!type) {
       if (e.key === 'ArrowDown') { e.preventDefault(); setSel((i) => Math.min(shown.length - 1, i + 1)); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((i) => Math.max(0, i - 1)); }
-      else if (e.key === 'Enter') { e.preventDefault(); const t = shown[Math.min(sel, shown.length - 1)]; if (t) pick(t); }
+      else if (e.key === 'Enter') { e.preventDefault(); const c = shown[Math.min(sel, shown.length - 1)]; if (c) choose(c); }
     } else if (e.key === 'Enter') { e.preventDefault(); create(); }
     else if (e.key === 'Backspace' && !q) { e.preventDefault(); setType(null); setSel(0); }
   };
@@ -99,13 +118,16 @@ export function NewObjectDialog({ types }: { types: ClientType[] }) {
         <p className="px-4 py-3 text-xs text-muted-foreground">Enter creates it and opens it. Backspace on an empty name picks another type.</p>
       ) : (
         <ul id="new-object-types" role="listbox" aria-label="Object types" className="max-h-80 overflow-y-auto p-1.5">
-          {shown.map((t, i) => (
-            <li key={t.id} id={`new-type-${i}`} role="option" aria-selected={i === sel} onMouseEnter={() => setSel(i)} onClick={() => pick(t)}
-              className="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm aria-selected:bg-muted">
-              <span aria-hidden="true" className="w-5 text-center">{t.icon}</span>{t.name}
+          {shown.map((c, i) => (
+            <li key={c.kind === 'type' ? c.type.id : c.kind} id={`new-type-${i}`} role="option" aria-selected={i === sel} onMouseEnter={() => setSel(i)} onClick={() => choose(c)}
+              className={`flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm aria-selected:bg-muted ${c.kind !== 'type' ? 'text-muted-foreground' : ''}`}>
+              {c.kind === 'type' ? (
+                <><span aria-hidden="true" className="w-5 text-center">{c.type.icon}</span>{c.type.name}</>
+              ) : (
+                <><Plus aria-hidden="true" className="mx-0.5 h-4 w-4" />{c.kind === 'new' ? `Create type “${c.name}”` : 'New type…'}</>
+              )}
             </li>
           ))}
-          {shown.length === 0 && <li className="px-3 py-2 text-sm text-muted-foreground">No type called that. Add one under Object types.</li>}
         </ul>
       )}
     </dialog>

@@ -44,6 +44,20 @@ export async function createObjectAction(typeId: string, title: string): Promise
   return id;
 }
 
+/**
+ * "Create type “Film”" in the create dialog: a new type with no properties yet, made on the spot
+ * so the object can be named right after. A name that already exists returns that type.
+ */
+export async function createTypeAction(name: string): Promise<{ id: string; name: string; plural: string; icon: string } | null> {
+  const n = name.trim().slice(0, 60);
+  if (!n) return null;
+  const hit = await findTypeByName(n);
+  const id = hit?.id ?? (await createType({ name: n }));
+  const t = await getType(id);
+  revalidatePath('/', 'layout');
+  return t ? { id: t.id, name: t.name, plural: t.plural, icon: t.icon } : null;
+}
+
 export async function saveObject(form: FormData) {
   const id = text(form, 'id');
   const o = await getObject(id);
