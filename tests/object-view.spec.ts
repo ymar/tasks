@@ -111,3 +111,18 @@ test('row actions: rename and delete from the ⋯ menu, select several and delet
   await expect(row('Uno')).toHaveCount(1);
   await expect(page.locator('[data-selection-bar]')).toHaveCount(0);
 });
+
+test('object page: Save stays on screen with long notes, and Ctrl+S saves', async ({ page }) => {
+  page.on('pageerror', (e) => { throw e; });
+  const id = uid();
+  await page.goto('/types/book');
+  await page.getByLabel('Markdown file').setInputFiles({ name: `long-${id}.md`, mimeType: 'text/markdown', buffer: Buffer.from(`# Long ${id}\n\n` + 'A paragraph of notes.\n\n'.repeat(400)) });
+  await page.waitForURL(/\/o\//);
+  await page.setViewportSize({ width: 1280, height: 700 });
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeInViewport();
+  await page.getByLabel('Book name').fill(`Longer ${id}`);
+  await page.keyboard.press('Control+s');
+  await expect(page.locator('[data-save-bar] [role=status]')).toHaveText('Saved.');
+  await expect(page.getByLabel('Book name')).toHaveValue(`Longer ${id}`);
+});
