@@ -267,3 +267,21 @@ export async function saveViewAction(typeId: string, query: string) {
   if (!(await getType(typeId))) return;
   await setTypeView(typeId, query);
 }
+
+/** Rename from a type page's row menu. */
+export async function renameObjectAction(id: string, title: string): Promise<boolean> {
+  const t = title.trim().slice(0, 300);
+  if (!t) return false;
+  await updateObject(id, { title: t });
+  revalidatePath('/', 'layout');
+  return true;
+}
+
+/** Delete one or many from a type page (row menu or selection). */
+export async function deleteObjectsAction(ids: string[]): Promise<number> {
+  let n = 0;
+  // One batch of queries each, without loading the object (books can carry 200 KB of notes).
+  for (const id of ids.slice(0, 500)) if (typeof id === 'string' && id) { await removeObject(id); n++; }
+  revalidatePath('/', 'layout');
+  return n;
+}
