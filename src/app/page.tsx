@@ -2,6 +2,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addTask, wrapUp } from './actions';
 import { Scratchpad } from './scratchpad';
+import { ParkedPanel } from './parked-panel';
 import TaskRow from './task-row';
 import { VIEWS, dayHours, getScratchpad, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task, type View } from '@/lib/db';
 import { Priorities } from './priorities';
@@ -19,7 +20,7 @@ const EMPTY: Record<View, string> = {
   today: 'Nothing for today. Enjoy it, or pull something from the Inbox.',
   week: 'The next seven days are clear.',
   inbox: 'Inbox zero. Tasks without a date land here.',
-  icebox: 'No parked tasks yet. Start a line above with [] to make one, or send a task here from its ⋯ menu.',
+  icebox: 'No parked tasks yet. Add a [] item to the note and press Ctrl+Enter, or send a task here from its ⋯ menu.',
   scheduled: 'Nothing scheduled for later.',
   done: 'Nothing done yet.',
 };
@@ -46,13 +47,15 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
 
   // Next 7 days: one column per day, tomorrow first, like the week board.
   const board = view === 'week';
+  // The Icebox is a canvas: the note takes the page, parked tasks sit beside it.
+  const icebox = view === 'icebox';
   const next7 = board ? Array.from({ length: 7 }, (_, i) => addDays(t, i + 1)) : [];
   const nextDays: [string, string][] = next7.map((d) => [d, fmt(d, { weekday: 'long' })]);
   const boardRow = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} workspace={scope ? undefined : workspaces.get(x.workspace_id)} days={nextDays} compact />;
 
   return (
     // The board takes the whole canvas: full width, and on large screens the columns run to the bottom.
-    <div data-full={board || undefined} className={board ? 'flex flex-col lg:h-[calc(100svh-6rem)]' : undefined}>
+    <div data-full={board || icebox || undefined} className={board || icebox ? 'flex flex-col lg:h-[calc(100svh-6rem)]' : undefined}>
       <div className={`flex items-end justify-between gap-3 ${board ? 'flex-wrap gap-y-4' : ''}`}>
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">{NAMES[view]}</h1>
         {board && (
@@ -74,19 +77,22 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
       {wrapped !== undefined && view === 'today' && (
         <p role="status" className="mt-3 text-sm text-muted-foreground">Day wrapped up. {Number(wrapped) === 1 ? '1 task moved' : `${Number(wrapped) || 0} tasks moved`} to the next weekday.</p>
       )}
-      {view === 'icebox' && (
-        <>
-          <p className="mt-2 text-sm text-muted-foreground">A scratchpad for someday stuff. Lines starting with [] become tasks you aren&apos;t committing to yet; they stay out of the Inbox until you give them a day.</p>
+      {icebox && (
+        <div className="mt-4 flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
           <Scratchpad initial={scratch} />
-          <h2 className="mt-8 text-xs font-medium uppercase tracking-wide text-muted-foreground">Parked tasks{tasks.length ? ` · ${tasks.length}` : ''}</h2>
-        </>
+          <ParkedPanel count={tasks.length}>
+            {tasks.length === 0
+              ? <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">{EMPTY.icebox}</p>
+              : <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{tasks.map(row)}</ul>}
+          </ParkedPanel>
+        </div>
       )}
       {!board && view !== 'icebox' && <form action={addTask} className="mt-6 flex gap-2">
         <Input name="title" required autoFocus autoComplete="off" aria-label="New task" placeholder="New task… try “Call Julie !! friday 2pm 30m”" className="h-9 min-w-0 flex-1" />
         <Button type="submit" size="lg">Add</Button>
       </form>}
 
-      {view === 'week' ? (
+      {icebox ? null : view === 'week' ? (
         <div className="-mx-4 mt-5 grid snap-x snap-mandatory auto-cols-[80%] grid-flow-col gap-3 overflow-x-auto px-4 pb-2 [contain:inline-size] sm:auto-cols-[15rem] lg:mx-0 lg:min-h-0 lg:flex-1 lg:auto-cols-[minmax(7.5rem,1fr)] lg:px-0">
           {next7.map((d) => {
             const rows = groups.get(d) ?? [];
@@ -116,7 +122,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
           })}
         </div>
       ) : tasks.length === 0 ? (
-        <p className={`${view === 'icebox' ? 'mt-2' : 'mt-8'} rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground`}>{EMPTY[view]}</p>
+        <p className={`mt-8 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground`}>{EMPTY[view]}</p>
       ) : view === 'scheduled' ? (
         [...groups].map(([day, rows]) => (
           <section key={day} className="mt-6" aria-label={dayLabel(day)}>
@@ -125,7 +131,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
           </section>
         ))
       ) : (
-        <ul className={`${view === 'icebox' ? 'mt-2' : 'mt-6'} divide-y divide-border overflow-hidden rounded-xl border border-border bg-card`}>{tasks.map(row)}</ul>
+        <ul className={`mt-6 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card`}>{tasks.map(row)}</ul>
       )}
     </div>
   );
