@@ -4,6 +4,7 @@
  * browser (on drop) and in tests. Nothing here reads the book's text.
  */
 import { unzipSync, strFromU8 } from 'fflate';
+import { cleanAuthors } from './object-logic';
 
 export interface EbookMeta {
   title: string;
@@ -129,7 +130,7 @@ export function ebookToMarkdown(m: EbookMeta, filename: string): string {
   const title = one(m.title) || filename.replace(EBOOK_RE, '').replace(/[_-]+/g, ' ').trim();
   const fm: [string, string][] = [
     ['title', title],
-    ['author', one(m.authors.join(', '))],
+    ['author', cleanAuthors(one(m.authors.join('; ')))],
     ['publisher', one(m.publisher)],
     ['year', m.year],
     ['isbn', m.isbn],

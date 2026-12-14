@@ -80,3 +80,34 @@ test('search, filter, sort and gallery on Books; the type remembers it', async (
   await page.goto('/types/book');
   await expect(page.locator('[data-filter]')).toHaveCount(0);
 });
+
+test('row actions: rename and delete from the ⋯ menu, select several and delete them', async ({ page }) => {
+  page.on('pageerror', (e) => { throw e; });
+  const id = uid();
+  await page.goto('/types/book');
+  await page.getByLabel('Markdown file').setInputFiles(['One', 'Two', 'Three', 'Four'].map((n) => (
+    { name: `${n}-${id}.md`, mimeType: 'text/markdown', buffer: Buffer.from(`# ${n} ${id}\n\nx`) })));
+  await expect(page.locator('[data-dropzone] [role=status]')).toContainText('4 added.');
+  const row = (n: string) => page.locator('tr[data-object]', { hasText: `${n} ${id}` });
+
+  await page.getByRole('button', { name: `Actions: One ${id}` }).click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  await page.getByLabel(`New name for One ${id}`).fill(`Uno ${id}`);
+  await page.keyboard.press('Enter');
+  await expect(row('Uno')).toHaveCount(1);
+
+  await page.getByRole('button', { name: `Actions: Two ${id}` }).click();
+  await page.getByRole('menuitem', { name: 'Delete…' }).click();
+  await page.getByRole('button', { name: `Confirm delete Two ${id}` }).click();
+  await expect(row('Two')).toHaveCount(0);
+
+  await page.getByLabel(`Select Three ${id}`).check();
+  await page.getByLabel(`Select Four ${id}`).check();
+  await expect(page.locator('[data-selection-bar]')).toContainText('2 selected');
+  await page.getByRole('button', { name: 'Delete selected' }).click();
+  await page.locator('[data-selection-bar]').getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(row('Three')).toHaveCount(0);
+  await expect(row('Four')).toHaveCount(0);
+  await expect(row('Uno')).toHaveCount(1);
+  await expect(page.locator('[data-selection-bar]')).toHaveCount(0);
+});

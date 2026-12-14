@@ -16,6 +16,22 @@ test.describe('markdown import parsing', () => {
     expect(m.fields.author).toBe('Rob Fitzpatrick');
     expect(m.body.startsWith('## Metadata')).toBe(true);
   });
+  test('"**Author:** Name" (colon inside the bold) gives a clean author', () => {
+    expect(parseMarkdownImport('# Customer 360\n\n**Author:** Martin Kihn\n\ntext', 'c.md').fields.author).toBe('Martin Kihn');
+    expect(parseMarkdownImport('# X\n\n**Author:** Larson, Will\n', 'x.md').fields.author).toBe('Will Larson');
+  });
+  test('author names get tidied', async () => {
+    const { cleanAuthors } = await import('../src/lib/object-logic');
+    expect(cleanAuthors('** Bullock, Chester; Pollard, Mark; Bullock, Chester')).toBe('Chester Bullock, Mark Pollard');
+    expect(cleanAuthors('Bungay Stanier, Michael')).toBe('Michael Bungay Stanier');
+    expect(cleanAuthors('Fields, David A.')).toBe('David A. Fields');
+    expect(cleanAuthors('Greg Gifford and Jason Hanshaw')).toBe('Greg Gifford, Jason Hanshaw');
+    expect(cleanAuthors('George Westerman, Didier Bonnet, Andrew McAfee')).toBe('George Westerman, Didier Bonnet, Andrew McAfee');
+    expect(cleanAuthors('Stefanie Sword - Williams')).toBe('Stefanie Sword-Williams');
+    expect(cleanAuthors('Jeffrey K. Liker;')).toBe('Jeffrey K. Liker');
+    expect(cleanAuthors('JOHN SMITH (Editor)')).toBe('John Smith');
+    expect(cleanAuthors('Jacco van der Kooij')).toBe('Jacco van der Kooij');
+  });
   test('no heading: the file name', () => {
     expect(parseMarkdownImport('just notes', 'thinking_fast-and-slow.md').title).toBe('thinking fast and slow');
   });
