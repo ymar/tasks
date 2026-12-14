@@ -12,6 +12,7 @@ import { MarkdownDrop } from '../../objects/markdown-drop';
 import { EnrichButton } from '../../objects/enrich-button';
 import { MergeAllButton } from '../../objects/merge-all-button';
 import { ViewToolbar } from '../../objects/view-toolbar';
+import { ObjectMenu, SelectAllBox, SelectBox, Selection } from '../../objects/object-actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -81,12 +82,15 @@ export default async function TypePage({ params, searchParams }: { params: Promi
       ) : (
         <>
           <div className="mt-4"><ViewToolbar typeId={t.id} view={view} props={toolbarProps} shown={shown.length} total={objects.length} /></div>
+          <Selection ids={shown.map((o) => o.id)} plural={t.plural}>
           {shown.length === 0 ? (
             <p className="mt-3 rounded-xl border border-dashed border-border px-6 py-8 text-center text-sm text-muted-foreground">No {t.plural.toLowerCase()} match.</p>
           ) : view.layout === 'gallery' ? (
             <ul aria-label={t.plural} data-layout="gallery" className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
               {shown.map((o) => (
-                <li key={o.id} data-object={o.id} className="overflow-hidden rounded-xl border border-border bg-card">
+                <li key={o.id} data-object={o.id} className="group relative overflow-hidden rounded-xl border border-border bg-card">
+                  <SelectBox id={o.id} title={o.title} className="absolute top-2 left-2 z-[1]" />
+                  <ObjectMenu id={o.id} title={o.title} className="absolute top-1.5 right-1.5 z-[1] bg-background/80" />
                   <Link href={`/o/${o.id}`} className="block hover:bg-muted/40">
                     {cover ? thumb(o, 'aspect-[2/3] w-full text-3xl') : null}
                     <div className="space-y-0.5 p-2.5">
@@ -101,11 +105,13 @@ export default async function TypePage({ params, searchParams }: { params: Promi
             <ul aria-label={t.plural} data-layout="list" className="mt-3 divide-y divide-border rounded-xl border border-border bg-card">
               {shown.map((o) => (
                 <li key={o.id} data-object={o.id} className="flex items-center gap-3 px-3.5 py-2 text-sm">
+                  <SelectBox id={o.id} title={o.title} />
                   {thumb(o, 'h-8 w-6 rounded-sm')}
                   <Link href={`/o/${o.id}`} className="min-w-0 flex-1 truncate font-medium hover:underline">{o.title}</Link>
                   <span className="hidden max-w-[50%] truncate text-xs text-muted-foreground sm:block">
                     {summary(o).map((p, i) => <span key={p.id}>{i > 0 && ' · '}{cell(o, p)}</span>)}
                   </span>
+                  <ObjectMenu id={o.id} title={o.title} />
                 </li>
               ))}
             </ul>
@@ -114,26 +120,31 @@ export default async function TypePage({ params, searchParams }: { params: Promi
               <table className="w-full text-sm" aria-label={t.plural} data-layout="table">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                    <th scope="col" className="px-3.5 py-2 font-medium">Name</th>
+                    <th scope="col" className="w-8 py-2 pl-3.5"><SelectAllBox /></th>
+                    <th scope="col" className="px-2 py-2 font-medium">Name</th>
                     {cols.map((p) => <th key={p.id} scope="col" className="px-3 py-2 font-medium">{p.name}</th>)}
+                    <th scope="col" className="w-10"><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {shown.map((o) => (
                     <tr key={o.id} data-object={o.id}>
-                      <td className="max-w-72 truncate px-3.5 py-2">
+                      <td className="py-2 pl-3.5"><SelectBox id={o.id} title={o.title} /></td>
+                      <td className="max-w-72 truncate px-2 py-2">
                         <Link href={`/o/${o.id}`} className="flex items-center gap-2.5 font-medium hover:underline">
                           {thumb(o, 'h-10 w-7 rounded-sm')}
                           <span className="truncate">{o.title}</span>
                         </Link>
                       </td>
                       {cols.map((p) => <td key={p.id} className="max-w-56 truncate px-3 py-2 text-muted-foreground">{cell(o, p)}</td>)}
+                      <td className="py-1 pr-2 text-right"><ObjectMenu id={o.id} title={o.title} /></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
+          </Selection>
         </>
       )}
 
