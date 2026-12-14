@@ -1,0 +1,89 @@
+/** Pure helpers for objects: no database, so pages, actions and tests can share them. */
+import { slug } from './goals';
+
+export const PROPERTY_KINDS = ['text', 'number', 'date', 'checkbox', 'select', 'url', 'object'] as const;
+export type PropertyKind = (typeof PROPERTY_KINDS)[number];
+export const KIND_NAMES: Record<PropertyKind, string> = {
+  text: 'Text',
+  number: 'Number',
+  date: 'Date',
+  checkbox: 'Checkbox',
+  select: 'Choice',
+  url: 'Link (URL)',
+  object: 'Object link',
+};
+export const isKind = (k: string): k is PropertyKind => (PROPERTY_KINDS as readonly string[]).includes(k);
+
+/** The choices of a select property: one per line, blanks dropped. */
+export const choices = (options: string) => options.split('\n').map((s) => s.trim()).filter(Boolean);
+
+/** A type matches by its singular or plural name, or its id, ignoring case and spacing. */
+export function findType<T extends { id: string; name: string; plural: string }>(word: string, types: T[]): T | undefined {
+  const w = slug(word);
+  if (!w) return undefined;
+  return types.find((t) => slug(t.name) === w || slug(t.plural) === w || t.id === w);
+}
+
+export interface ObjectRef {
+  typeId: string;
+  title: string;
+}
+
+/**
+ * Capacities' inline syntax: "/meeting/Weekly standup/" or "+meeting/Weekly standup/" makes (or
+ * finds) a Meeting called "Weekly standup". Each one is replaced by the plain name, and returned
+ * so the caller can link it. Only known types count, so "a/b/c" in ordinary text stays as written.
+ */
+export function takeObjectRefs<T extends { id: string; name: string; plural: string }>(text: string, types: T[]): { text: string; refs: ObjectRef[] } {
+  const refs: ObjectRef[] = [];
+  const out = text.replace(/(^|\s)[/+]([\p{L}\p{N} _-]{1,40})\/([^/\n]{1,200})\/(?=\s|$|[.,;:!?)])/gu, (m, pre: string, word: string, name: string) => {
+    const t = findType(word.trim(), types);
+    const title = name.trim();
+    if (!t || !title) return m;
+    if (!refs.some((r) => r.typeId === t.id && r.title.toLowerCase() === title.toLowerCase())) refs.push({ typeId: t.id, title });
+    return pre + title;
+  });
+  return { text: refs.length ? out.replace(/[ \t]{2,}/g, ' ').trim() : text, refs };
+}
+
+/** A property value as stored in objects.props, from a form field. Empty means "not set". */
+export function parseValue(kind: PropertyKind, raw: string, options = ''): string | number | boolean | null {
+  const v = raw.trim();
+  switch (kind) {
+    case 'checkbox':
+      return v === 'on' || v === '1' || v === 'true';
+    case 'number': {
+      if (!v) return null;
+      const n = Number(v.replace(',', '.'));
+      return Number.isFinite(n) ? n : null;
+    }
+    case 'date':
+      return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+    case 'select':
+      return choices(options).includes(v) ? v : null;
+    case 'url':
+      if (!v) return null;
+      return /^https?:\/\//i.test(v) ? v.slice(0, 2000) : `https://${v}`.slice(0, 2000);
+    case 'text':
+      return v ? v.slice(0, 2000) : null;
+    default:
+      return null;
+  }
+}
+
+/** How a value reads in a table cell. */
+export function showValue(kind: PropertyKind, v: unknown): string {
+  if (v === null || v === undefined || v === '') return '';
+  if (kind === 'checkbox') return v ? '✓' : '';
+  if (kind === 'url') return String(v).replace(/^https?:\/\//i, '').replace(/\/$/, '');
+  return String(v);
+}
+
+export function parseProps(json: string): Record<string, unknown> {
+  try {
+    const p = JSON.parse(json);
+    return p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+  } catch {
+    return {};
+  }
+}

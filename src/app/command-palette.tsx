@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search } from 'lucide-react';
 import { addTask, setWorkspace } from './actions';
-import type { SidebarGoal } from './app-sidebar';
+import type { SidebarGoal, SidebarType } from './app-sidebar';
+import { openNewObject } from './objects/new-object';
 import type { SidebarWorkspace } from './workspace-switcher';
 
 type Item = { id: string; label: string; hint?: string; run: () => void };
@@ -21,10 +22,16 @@ const PAGES: [string, string][] = [
   ['Review last week', '/review'],
   ['Archive', '/archive'],
   ['Search', '/search'],
+  ['Object types', '/types'],
 ];
 
 /** Ctrl/⌘+K: jump to a view or goal, add a task, or search. */
-export function CommandPalette({ goals, workspaces }: { goals: SidebarGoal[]; workspaces: SidebarWorkspace[] }) {
+export function CommandPalette({ goals, workspaces, types, objects }: {
+  goals: SidebarGoal[];
+  workspaces: SidebarWorkspace[];
+  types: SidebarType[];
+  objects: { id: string; title: string; hint: string }[];
+}) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -58,6 +65,10 @@ export function CommandPalette({ goals, workspaces }: { goals: SidebarGoal[]; wo
     const list: Item[] = [
       ...PAGES.filter(([l]) => match(l)).map(([label, href]) => ({ id: href, label, hint: 'Go to', run: () => go(href) })),
       ...goals.filter((g) => match(g.name)).map((g) => ({ id: g.id, label: g.name, hint: 'Goal', run: () => go(`/goals/${g.id}`) })),
+      ...types.filter((t) => match(t.plural)).map((t) => ({ id: `type-${t.id}`, label: `${t.icon} ${t.plural}`.trim(), hint: 'Go to', run: () => go(`/types/${t.id}`) })),
+      // "New meeting": the create dialog with the type picked, like Capacities' palette.
+      ...types.filter((t) => match(`New ${t.name}`)).map((t) => ({ id: `new-${t.id}`, label: `New ${t.name.toLowerCase()}`, hint: 'Create', run: () => { close(); openNewObject(t.id); } })),
+      ...(s ? objects.filter((o) => match(o.title)).slice(0, 8).map((o) => ({ id: `o-${o.id}`, label: o.title, hint: o.hint, run: () => go(`/o/${o.id}`) })) : []),
       ...[...workspaces, { id: 'all', name: 'All workspaces' }].filter((w) => match(`Switch to ${w.name}`)).map((w) => ({
         id: `ws-${w.id}`, label: `Switch to ${w.name}`, hint: 'Workspace',
         run: () => { close(); const f = new FormData(); f.set('workspace', w.id); start(async () => { await setWorkspace(f); router.refresh(); }); },
@@ -73,7 +84,7 @@ export function CommandPalette({ goals, workspaces }: { goals: SidebarGoal[]; wo
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, goals, workspaces]);
+  }, [q, goals, workspaces, types, objects]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setSel((i) => Math.min(items.length - 1, i + 1)); }
