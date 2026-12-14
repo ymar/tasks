@@ -158,6 +158,12 @@ function TypeItems({ types }: { types: SidebarType[] }) {
           </SidebarMenuItem>
         );
       })}
+      <SidebarMenuItem>
+        <SidebarMenuButton isActive={path === '/types'} className="text-muted-foreground" render={<Link href="/types#new-type" />}>
+          <Plus />
+          <span>New type</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
     </SidebarMenu></nav>
   );
 }

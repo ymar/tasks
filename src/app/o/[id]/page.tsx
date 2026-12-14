@@ -6,7 +6,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { listGoals, listWorkspaces, tasksOfObject, today } from '@/lib/db';
 import { allObjectRefs, backlinks, getObject, listProperties, listTypes, outgoing } from '@/lib/objects';
-import { choices } from '@/lib/object-logic';
+import { choices, type PropertyKind } from '@/lib/object-logic';
+import { AlignLeft, Box, Calendar, Globe, Hash, Layers, Link2, List, SquareCheck, type LucideIcon } from 'lucide-react';
 import { goalColor } from '@/lib/goals';
 import { addTask } from '../../actions';
 import { deleteObject, saveObject } from '../../objects/actions';
@@ -15,7 +16,10 @@ import TaskRow from '../../task-row';
 
 export const dynamic = 'force-dynamic';
 
-const select = 'h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm';
+const rowLabel = 'flex h-7 min-w-0 items-center gap-1.5 text-sm text-muted-foreground';
+const bareInput = 'h-7 rounded-md border-transparent bg-transparent px-2 text-sm shadow-none hover:bg-muted focus-visible:border-input md:text-sm dark:bg-transparent';
+const bareSelect = 'h-7 w-full rounded-md border border-transparent bg-transparent px-1.5 text-sm hover:bg-muted focus-visible:border-input';
+const KIND_ICON: Record<PropertyKind, LucideIcon> = { text: AlignLeft, number: Hash, date: Calendar, checkbox: SquareCheck, select: List, url: Globe, object: Box };
 const h2 = 'mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground';
 
 export default async function ObjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; saved?: string }> }) {
@@ -35,57 +39,58 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
   return (
     <>
       <Link href={`/types/${type.id}`} className="text-sm text-muted-foreground hover:text-foreground">← {type.plural}</Link>
-      <form action={saveObject} className="mt-4 space-y-5">
+      <form action={saveObject} className="mt-4 space-y-4">
         <input type="hidden" name="id" value={o.id} />
-        <div className="flex items-center gap-3">
-          <span aria-hidden="true" title={type.name} className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-2xl ${goalColor(type.color).soft} dark:bg-muted`}>{type.icon || '•'}</span>
-          <Input name="title" required defaultValue={o.title} aria-label={`${type.name} name`} maxLength={300}
-            className="h-auto min-w-0 flex-1 border-0 bg-transparent px-0 text-3xl font-bold tracking-tight shadow-none focus-visible:ring-0 md:text-3xl dark:bg-transparent" />
-        </div>
-        <p className="-mt-3 text-xs font-medium uppercase tracking-wide text-muted-foreground" data-testid="object-type">{type.name}</p>
+        <Link href={`/types/${type.id}`} className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium ${goalColor(type.color).soft} ${goalColor(type.color).text} dark:bg-muted dark:text-foreground`}>
+          <span aria-hidden="true">{type.icon || '•'}</span><span data-testid="object-type">{type.name}</span>
+        </Link>
+        <Input name="title" required defaultValue={o.title} aria-label={`${type.name} name`} maxLength={300}
+          className="mt-1 h-auto border-0 bg-transparent px-0 text-4xl font-bold tracking-tight shadow-none focus-visible:ring-0 md:text-4xl dark:bg-transparent" />
         {error === 'title' && <p role="alert" className="text-sm text-destructive">It needs a name.</p>}
-        {saved && <p role="status" className="text-sm text-muted-foreground">Saved.</p>}
 
-        <div className="grid gap-x-4 gap-y-3 sm:grid-cols-[9rem_1fr] sm:items-center">
+        {/* Properties as compact rows, like Capacities: a quiet label, then the value; fields only show a border on hover or focus. */}
+        <div className="mt-3 grid grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-px text-sm sm:grid-cols-[10rem_minmax(0,1fr)]" data-testid="properties">
           {props.map((p) => {
             const v = o.props[p.id];
             const fid = `p-${p.id}`;
+            const Icon = KIND_ICON[p.kind];
+            const label = <><Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{p.name}</span></>;
             return (
               <div key={p.id} className="contents" data-prop={p.name}>
-                {p.kind === 'object' ? <span className="text-sm font-medium text-muted-foreground">{p.name}</span> : <Label htmlFor={fid} className="text-muted-foreground">{p.name}</Label>}
+                {p.kind === 'object' ? <span className={rowLabel}>{label}</span> : <Label htmlFor={fid} className={`${rowLabel} font-normal`}>{label}</Label>}
                 {p.kind === 'object' ? (
-                  <ObjectPicker name={`r:${p.id}`} label={p.name} initial={out.get(p.id) ?? []} objects={all} types={clientTypes} target={p.options || undefined} exclude={o.id} />
+                  <ObjectPicker bare name={`r:${p.id}`} label={p.name} initial={out.get(p.id) ?? []} objects={all} types={clientTypes} target={p.options || undefined} exclude={o.id} />
                 ) : p.kind === 'checkbox' ? (
-                  <input type="checkbox" id={fid} name={`p:${p.id}`} defaultChecked={!!v} className="h-4 w-4 justify-self-start" />
+                  <span className="flex h-7 items-center px-2"><input type="checkbox" id={fid} name={`p:${p.id}`} defaultChecked={!!v} className="h-4 w-4" /></span>
                 ) : p.kind === 'select' ? (
-                  <select id={fid} name={`p:${p.id}`} defaultValue={String(v ?? '')} className={select}>
-                    <option value="">—</option>
+                  <select id={fid} name={`p:${p.id}`} defaultValue={String(v ?? '')} className={bareSelect}>
+                    <option value="">Empty</option>
                     {choices(p.options).map((c) => <option key={c}>{c}</option>)}
                   </select>
                 ) : (
-                  <Input id={fid} name={`p:${p.id}`} defaultValue={v === null || v === undefined ? '' : String(v)}
+                  <Input id={fid} name={`p:${p.id}`} defaultValue={v === null || v === undefined ? '' : String(v)} className={bareInput}
                     type={p.kind === 'date' ? 'date' : p.kind === 'number' ? 'number' : 'text'} step={p.kind === 'number' ? 'any' : undefined}
-                    inputMode={p.kind === 'url' ? 'url' : undefined} placeholder={p.kind === 'url' ? 'example.com' : undefined} />
+                    inputMode={p.kind === 'url' ? 'url' : undefined} placeholder={p.kind === 'url' ? 'example.com' : 'Empty'} />
                 )}
               </div>
             );
           })}
-          <span className="text-sm font-medium text-muted-foreground">Related</span>
-          <div><ObjectPicker name="related" label="Related objects" initial={out.get('') ?? []} objects={all} types={clientTypes} exclude={o.id} /></div>
-          <Label htmlFor="o-ws" className="text-muted-foreground">Workspace</Label>
-          <select id="o-ws" name="workspace_id" defaultValue={o.workspace_id} className={select}>
+          <span className={rowLabel}><Link2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />Related</span>
+          <ObjectPicker bare name="related" label="Related objects" initial={out.get('') ?? []} objects={all} types={clientTypes} exclude={o.id} />
+          <Label htmlFor="o-ws" className={`${rowLabel} font-normal`}><Layers aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />Workspace</Label>
+          <select id="o-ws" name="workspace_id" defaultValue={o.workspace_id} className={bareSelect}>
             {wsList.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
         </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="o-notes">Notes</Label>
-          <Textarea id="o-notes" name="notes" defaultValue={o.notes} rows={10} aria-describedby="o-notes-hint" />
+        <div className="border-t border-border pt-4">
+          <Textarea id="o-notes" name="notes" defaultValue={o.notes} aria-label="Notes" aria-describedby="o-notes-hint" placeholder="Write anything…"
+            className="min-h-48 border-0 bg-transparent px-0 text-base shadow-none focus-visible:ring-0 md:text-base dark:bg-transparent" />
           <p id="o-notes-hint" className="text-xs text-muted-foreground">Type <code className="rounded bg-muted px-1">/person/Julie/</code> to create or link an object; it shows up under Related.</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           <Button type="submit">Save</Button>
-          <Button variant="outline" nativeButton={false} render={<Link href={`/types/${type.id}`} />}>Back</Button>
+          {saved && <span role="status" className="text-sm text-muted-foreground">Saved.</span>}
         </div>
       </form>
 

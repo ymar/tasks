@@ -40,7 +40,7 @@ export default async function TypesPage({ searchParams }: { searchParams: Promis
         ))}
       </ul>
 
-      <section aria-labelledby="new-type-h" className="mt-10">
+      <section aria-labelledby="new-type-h" id="new-type" className="mt-10 scroll-mt-16">
         <h2 id="new-type-h" className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">New type</h2>
         {error && ERRORS[error] && <p role="alert" className="mb-2 text-sm text-destructive">{ERRORS[error]}</p>}
         <form action={addType} className="grid gap-3 sm:grid-cols-[5rem_1fr_1fr_8rem_auto] sm:items-end">

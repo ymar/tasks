@@ -12,7 +12,7 @@ export type PickerObject = { id: string; type_id: string; title: string };
  * "Create Person “Julie”" when nothing matches. Each pick becomes a hidden input named `name`:
  * an object id, or "new:<type>:<title>" that the server action turns into a real object on save.
  */
-export function ObjectPicker({ name, label, initial, objects, types, target, exclude }: {
+export function ObjectPicker({ name, label, initial, objects, types, target, exclude, bare }: {
   name: string;
   label: string;
   initial: PickerObject[];
@@ -22,6 +22,8 @@ export function ObjectPicker({ name, label, initial, objects, types, target, exc
   target?: string;
   /** An object that can't link to itself. */
   exclude?: string;
+  /** Borderless until hovered or focused: a property row on an object page. */
+  bare?: boolean;
 }) {
   const [picked, setPicked] = useState<PickerObject[]>(initial);
   const [q, setQ] = useState('');
@@ -64,7 +66,9 @@ export function ObjectPicker({ name, label, initial, objects, types, target, exc
 
   return (
     <div className="relative" data-picker={name}>
-      <div className="flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-input px-1.5 py-1 focus-within:ring-3 focus-within:ring-ring/50">
+      <div className={bare
+        ? 'flex min-h-7 flex-wrap items-center gap-1 rounded-md border border-transparent px-1 py-0.5 hover:bg-muted focus-within:border-input focus-within:bg-transparent'
+        : 'flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-input px-1.5 py-1 focus-within:ring-3 focus-within:ring-ring/50'}>
         {picked.map((p) => {
           const t = typeOf.get(p.type_id);
           const isNew = p.id.startsWith('new:');
@@ -83,7 +87,7 @@ export function ObjectPicker({ name, label, initial, objects, types, target, exc
           onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
           role="combobox" aria-expanded={open && options.length > 0} aria-controls={listId} aria-label={label}
           aria-activedescendant={open && options[sel] ? `${listId}-${sel}` : undefined} autoComplete="off"
-          placeholder={picked.length ? '' : target ? `Link a ${typeOf.get(target)?.name.toLowerCase() ?? 'object'}…` : 'Link an object…'}
+          placeholder={picked.length ? '' : bare ? 'Empty' : target ? `Link a ${typeOf.get(target)?.name.toLowerCase() ?? 'object'}…` : 'Link an object…'}
           className="h-6 min-w-24 flex-1 bg-transparent px-1 text-sm outline-none" />
       </div>
       {open && options.length > 0 && (
