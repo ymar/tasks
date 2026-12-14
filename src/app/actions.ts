@@ -15,6 +15,9 @@ import { mondayOf } from '@/lib/week';
 import { isIsoDay, parseTime } from '@/lib/format';
 import { parseMinutes } from '@/lib/duration';
 import { REPEATS, parseRepeat, parseTaskTitle } from '@/lib/task-logic';
+import { addTaskObjects, findOrCreate, getObject, listTypes, setTaskObjects } from '@/lib/objects';
+import { takeObjectRefs } from '@/lib/object-logic';
+import { resolvePicks } from './objects/actions';
 
 const text = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
 const day = (v: string) => (isIsoDay(v) ? v : null);
@@ -22,9 +25,14 @@ const prio = (v: string): Priority | null => (v === 'High' || v === 'Medium' || 
 
 /** Quick add. "Call bank !! friday 2pm 30m" sets priority, date, time and estimate from the title. */
 export async function addTask(form: FormData) {
-  const raw = text(form, 'title').slice(0, 500);
-  if (!raw) return;
-  const [now, goals, workspaces, scope] = await Promise.all([today(), listGoals(), listWorkspaces(), currentScope()]);
+  const typed = text(form, 'title').slice(0, 500);
+  if (!typed) return;
+  const [now, goals, workspaces, scope, types] = await Promise.all([today(), listGoals(), listWorkspaces(), currentScope(), listTypes()]);
+  // "Prep /meeting/Weekly standup/" links the task to that meeting (made if it doesn't exist).
+  const refs = takeObjectRefs(typed, types);
+  const raw = refs.text;
+  // Added from an object's page: the task is about that object, and lives in its workspace.
+  const about = text(form, 'object_id') ? await getObject(text(form, 'object_id')) : null;
   // "#hiring" picks the goal; a goal field on the form (a goal's own page) wins.
   // Tags match the goals you're working on now first: this quarter's, this month's, this year's.
   const p = periodsOfDay(now);
@@ -34,10 +42,10 @@ export async function addTask(form: FormData) {
   const goal_id = goals.some((x) => x.id === goalField) ? goalField : g.goalId ?? null;
   // The workspace: the goal's if there is one, else "@work", else the one being shown.
   const w = takeWorkspaceTag(g.title, workspaces);
-  const workspace_id = goals.find((x) => x.id === goal_id)?.workspace_id ?? w.workspaceId ?? scope ?? DEFAULT_WORKSPACE;
+  const workspace_id = goals.find((x) => x.id === goal_id)?.workspace_id ?? w.workspaceId ?? about?.workspace_id ?? scope ?? DEFAULT_WORKSPACE;
   const r = parseRepeat(w.title);
   const t = parseTaskTitle(r.title, now);
-  await createTask({
+  const taskId = await createTask({
     title: t.title || raw,
     priority: prio(t.priority ?? ''),
     // A repeating task needs a date to repeat from; default to today.
@@ -48,6 +56,8 @@ export async function addTask(form: FormData) {
     goal_id,
     workspace_id,
   });
+  const linked = await Promise.all(refs.refs.map((x) => findOrCreate(x, workspace_id)));
+  await addTaskObjects(taskId, about ? [about.id, ...linked] : linked);
   revalidatePath('/', 'layout');
 }
 
@@ -71,9 +81,17 @@ export async function save(form: FormData) {
   const goal = text(form, 'goal_id') ? await getGoal(text(form, 'goal_id')) : null;
   // A task linked to a goal sits in the goal's workspace.
   const workspace_id = goal?.workspace_id ?? (await workspaceField(form));
+  // Linked objects: the picker's choices, plus any "/person/Julie/" typed in the title or notes.
+  const types = await listTypes();
+  const tt = takeObjectRefs(title, types);
+  const nn = takeObjectRefs(text(form, 'notes'), types);
+  const home = workspace_id ?? DEFAULT_WORKSPACE;
+  const picked = await resolvePicks(form.getAll('objects').map(String), home);
+  const inline = await Promise.all([...tt.refs, ...nn.refs].map((x) => findOrCreate(x, home)));
+  await setTaskObjects(id, [...picked, ...inline]);
   await updateTask(id, {
-    title: title.slice(0, 500),
-    notes: text(form, 'notes').slice(0, 20000),
+    title: (tt.text || title).slice(0, 500),
+    notes: nn.text.slice(0, 20000),
     priority: prio(text(form, 'priority')),
     date: day(text(form, 'date')),
     time: parseTime(text(form, 'time')),

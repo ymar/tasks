@@ -618,3 +618,14 @@ export async function addBlocker(taskId: string, blockerId: string): Promise<boo
 export async function removeBlocker(taskId: string, blockerId: string): Promise<void> {
   await (await database()).prepare('DELETE FROM task_blockers WHERE task_id = ? AND blocker_id = ?').bind(taskId, blockerId).run();
 }
+
+// ---------------------------------------------------------------- objects (see objects.ts)
+
+/** Tasks about an object (linked through task_objects), open first. */
+export async function tasksOfObject(objectId: string): Promise<Task[]> {
+  const { results } = await (await database())
+    .prepare(`SELECT ${COLUMNS} FROM tasks WHERE deleted_at IS NULL AND id IN (SELECT task_id FROM task_objects WHERE object_id = ?)`)
+    .bind(objectId)
+    .all<Task>();
+  return results.sort((a, b) => Number(!!a.done_at) - Number(!!b.done_at) || byUrgency(a, b));
+}

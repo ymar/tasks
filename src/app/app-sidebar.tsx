@@ -3,11 +3,12 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Inbox, LayoutGrid, Search, Sun, Target } from 'lucide-react';
+import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Inbox, LayoutGrid, Plus, Search, Shapes, Sun, Target } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
-  SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
+  SidebarGroupAction, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
 } from '@/components/ui/sidebar';
+import { openNewObject } from './objects/new-object';
 import { goalColor } from '@/lib/goals';
 import { WorkspaceSwitcher, type SidebarWorkspace } from './workspace-switcher';
 
@@ -29,13 +30,19 @@ const PLAN = [
 
 type Counts = { today: number; inbox: number };
 export type SidebarGoal = { id: string; name: string; color: number; top?: boolean };
+export type SidebarType = { id: string; name: string; plural: string; icon: string; count: number };
 
-export function AppSidebar({ counts, goals, workspaces, scope }: { counts: Counts; goals: SidebarGoal[]; workspaces: SidebarWorkspace[]; scope: string }) {
+export function AppSidebar({ counts, goals, types, workspaces, scope }: { counts: Counts; goals: SidebarGoal[]; types: SidebarType[]; workspaces: SidebarWorkspace[]; scope: string }) {
   return (
     <Sidebar>
       <SidebarHeader className="gap-2 px-4 py-3">
         <span className="text-base font-semibold tracking-tight">Tasks</span>
         <WorkspaceSwitcher workspaces={workspaces} current={scope} />
+        <button type="button" onClick={() => openNewObject()} aria-keyshortcuts="Control+Shift+N Meta+Shift+N"
+          className="flex h-8 items-center gap-2 rounded-lg border border-input px-2.5 text-sm hover:bg-muted">
+          <Plus className="h-4 w-4" aria-hidden="true" /> New
+          <kbd className="ml-auto rounded border border-border px-1 text-[10px] text-muted-foreground">Ctrl ⇧ N</kbd>
+        </button>
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
@@ -48,6 +55,13 @@ export function AppSidebar({ counts, goals, workspaces, scope }: { counts: Count
           <SidebarGroupLabel>Plan</SidebarGroupLabel>
           <SidebarGroupContent>
             <PlanItems />
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>Objects</SidebarGroupLabel>
+          <SidebarGroupAction title="Object types" aria-label="Object types" render={<Link href="/types" />}><Shapes /></SidebarGroupAction>
+          <SidebarGroupContent>
+            <TypeItems types={types} />
           </SidebarGroupContent>
         </SidebarGroup>
         {goals.some((g) => g.top) && (
@@ -120,6 +134,27 @@ function GoalItems({ goals }: { goals: SidebarGoal[] }) {
               <span className={`ml-0.5 h-2 w-2 shrink-0 rounded-full ${goalColor(g.color).dot}`} aria-hidden="true" />
               <span>{g.name}</span>
             </SidebarMenuButton>
+          </SidebarMenuItem>
+        );
+      })}
+    </SidebarMenu></nav>
+  );
+}
+
+function TypeItems({ types }: { types: SidebarType[] }) {
+  const path = usePathname();
+  return (
+    <nav aria-label="Objects"><SidebarMenu>
+      {types.map((t) => {
+        const href = `/types/${t.id}`;
+        const active = path === href;
+        return (
+          <SidebarMenuItem key={t.id}>
+            <SidebarMenuButton isActive={active} render={<Link href={href} aria-current={active ? 'page' : undefined} />}>
+              <span aria-hidden="true" className="w-4 text-center text-sm">{t.icon || '•'}</span>
+              <span>{t.plural}</span>
+            </SidebarMenuButton>
+            <SidebarMenuAction showOnHover onClick={() => openNewObject(t.id)} aria-label={`New ${t.name.toLowerCase()}`} title={`New ${t.name.toLowerCase()}`}><Plus /></SidebarMenuAction>
           </SidebarMenuItem>
         );
       })}
