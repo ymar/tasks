@@ -37,7 +37,9 @@ export default async function TypePage({ params }: { params: Promise<{ id: strin
         </div>
       </div>
 
-      <div className="mt-6"><MarkdownDrop typeId={t.id} label={`Drop markdown files here to add ${t.plural.toLowerCase()}: title from the first heading, the rest as notes`} /></div>
+      <div className="mt-6"><MarkdownDrop typeId={t.id} label={t.id === 'book'
+        ? 'Drop .epub, .mobi or markdown files to add books, many at once: title, author and description come from the file'
+        : `Drop markdown files here to add ${t.plural.toLowerCase()}: title from the first heading, the rest as notes`} /></div>
 
       {objects.length === 0 ? (
         <p className="mt-3 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">

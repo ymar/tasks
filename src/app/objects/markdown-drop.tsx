@@ -6,9 +6,11 @@ import { FileText } from 'lucide-react';
 import { appendMarkdown, importMarkdown } from './actions';
 
 const isText = (f: File) => /\.(md|markdown|txt)$/i.test(f.name) || f.type.startsWith('text/');
+const isEbook = (f: File) => /\.(epub|mobi|azw3?|prc)$/i.test(f.name);
 
 /**
- * Drop a markdown file (a book's highlights from Kindle, Readwise or Obsidian, or any notes) to
+ * Drop markdown files (a book's highlights from Kindle, Readwise or Obsidian, or any notes) or
+ * ebooks (.epub, .mobi: only their details are read, the book itself isn't kept) to
  * make a new object of a type, or to add it to one object's notes. Choosing a file or pasting
  * the text works too.
  */
@@ -20,25 +22,39 @@ export function MarkdownDrop({ typeId, objectId, label }: { typeId?: string; obj
   const [text, setText] = useState('');
   const [msg, setMsg] = useState('');
   const [pending, start] = useTransition();
+  const skipped = useRef(0);
+  const note = (s: string) => setMsg(skipped.current ? `${s} ${skipped.current} skipped (not readable).` : s);
 
   const run = (items: { name: string; text: string }[]) =>
     start(async () => {
       if (objectId) {
         for (const it of items) await appendMarkdown(objectId, it.name, it.text);
-        setMsg(items.length === 1 ? 'Added to the notes.' : `${items.length} files added to the notes.`);
+        note(items.length === 1 ? 'Added to the notes.' : `${items.length} files added to the notes.`);
         router.refresh();
         return;
       }
       const ids: string[] = [];
       for (const it of items) { const id = typeId ? await importMarkdown(typeId, it.name, it.text) : null; if (id) ids.push(id); }
-      if (ids.length === 1) router.push(`/o/${ids[0]}`);
-      else { setMsg(`${ids.length} added.`); router.refresh(); }
+      if (ids.length === 1 && !skipped.current) router.push(`/o/${ids[0]}`);
+      else { note(`${ids.length} added.`); router.refresh(); }
     });
 
   const takeFiles = async (files: FileList | null) => {
-    const list = Array.from(files ?? []).filter(isText);
-    if (!list.length) { setMsg('Drop a .md or .txt file.'); return; }
-    run(await Promise.all(list.map(async (f) => ({ name: f.name, text: await f.text() }))));
+    const all = Array.from(files ?? []);
+    const list = all.filter((f) => isText(f) || isEbook(f));
+    if (!list.length) { setMsg('Drop .md, .txt, .epub or .mobi files.'); return; }
+    // Ebooks are read here in the browser: only their details (title, author, description…) go to the server.
+    const ebook = list.some(isEbook) ? await import('@/lib/ebook') : null;
+    const items: { name: string; text: string }[] = [];
+    let failed = 0;
+    for (const f of list) {
+      try {
+        items.push({ name: f.name, text: isEbook(f) ? ebook!.ebookToMarkdown(ebook!.readEbook(f.name, new Uint8Array(await f.arrayBuffer())), f.name) : await f.text() });
+      } catch { failed++; }
+    }
+    skipped.current = failed + (all.length - list.length);
+    if (items.length) run(items);
+    else setMsg('Couldn’t read those files.');
   };
 
   return (
@@ -53,7 +69,7 @@ export function MarkdownDrop({ typeId, objectId, label }: { typeId?: string; obj
         <span className="min-w-0 flex-1">{pending ? 'Adding…' : label}</span>
         <button type="button" onClick={() => file.current?.click()} className="underline-offset-2 hover:text-foreground hover:underline">Choose file</button>
         <button type="button" onClick={() => setPaste((p) => !p)} aria-expanded={paste} className="underline-offset-2 hover:text-foreground hover:underline">Paste markdown</button>
-        <input ref={file} type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" multiple={!objectId} hidden aria-label="Markdown file"
+        <input ref={file} type="file" accept=".md,.markdown,.txt,.epub,.mobi,.azw,.azw3,.prc,text/markdown,text/plain,application/epub+zip" multiple={!objectId} hidden aria-label="Markdown file"
           onChange={(e) => { void takeFiles(e.target.files); e.target.value = ''; }} />
       </div>
       {paste && (
