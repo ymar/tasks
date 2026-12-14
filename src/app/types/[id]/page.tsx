@@ -8,6 +8,8 @@ import { currentScope } from '@/lib/scope';
 import { goalColor } from '@/lib/goals';
 import { NewObjectButton } from '../../objects/new-object';
 import { MarkdownDrop } from '../../objects/markdown-drop';
+import { EnrichButton } from '../../objects/enrich-button';
+import { MergeAllButton } from '../../objects/merge-all-button';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,6 +46,7 @@ export default async function TypePage({ params }: { params: Promise<{ id: strin
       <div className="mt-6"><MarkdownDrop typeId={t.id} label={t.id === 'book'
         ? 'Drop .epub, .mobi or markdown files to add books, many at once: title, author and description come from the file'
         : `Drop markdown files here to add ${t.plural.toLowerCase()}: title from the first heading, the rest as notes`} /></div>
+      {cover && objects.length > 0 && <div className="mt-3"><EnrichButton typeId={t.id} plural={t.plural} /></div>}
 
       {objects.length === 0 ? (
         <p className="mt-3 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">
@@ -89,6 +92,7 @@ export default async function TypePage({ params }: { params: Promise<{ id: strin
         <section aria-labelledby="dupes-h" id="duplicates" className="mt-10 scroll-mt-16">
           <h2 id="dupes-h" className="mb-1 text-base font-semibold tracking-tight">Possible duplicates</h2>
           <p className="mb-3 text-sm text-muted-foreground">Same ISBN, or the same title and author. Merging keeps the first one and moves links, tasks, empty properties and notes over from the other.</p>
+          <MergeAllButton typeId={t.id} count={dupes.reduce((n, g) => n + g.length - 1, 0)} />
           <ul className="space-y-2" aria-label="Possible duplicates">
             {dupes.map((g) => (
               <li key={g[0].id} className="rounded-xl border border-border bg-card px-3.5 py-2.5 text-sm" data-dupe-group={g[0].title}>

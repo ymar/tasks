@@ -53,3 +53,28 @@ test('drop a markdown file on Books: a new book with author and formatted notes;
   await page.goto('/types/book');
   await expect(page.locator('tr', { hasText: `Range ${id}` })).toContainText('David Epstein');
 });
+
+test('a batch with a whole book (several MB of markdown) imports every file and shows progress', async ({ page }) => {
+  page.on('pageerror', (e) => { throw e; });
+  const id = uid();
+  await page.goto('/types/book');
+  const big = `# Whole ${id}\n\n**Author:** Some One\n\n` + 'A long chapter of text. '.repeat(120_000); // ~2.9 MB
+  const files = [
+    { name: `a-${id}.md`, mimeType: 'text/markdown', buffer: Buffer.from(`# First ${id}\n\nShort.`) },
+    { name: `b-${id}.md`, mimeType: 'text/markdown', buffer: Buffer.from(big) },
+    { name: `c-${id}.md`, mimeType: 'text/markdown', buffer: Buffer.from(`# Last ${id}\n\nShort.`) },
+  ];
+  await page.getByLabel('Markdown file').setInputFiles(files);
+  await expect(page.locator('[data-dropzone] [role=status]')).toContainText('3 added.', { timeout: 30_000 });
+  for (const t of [`First ${id}`, `Whole ${id}`, `Last ${id}`]) await expect(page.locator('tr', { hasText: t })).toHaveCount(1);
+});
+
+test('Enrich all walks through the books one by one and reports back', async ({ page }) => {
+  page.on('pageerror', (e) => { throw e; });
+  await page.goto('/types/book');
+  await page.getByLabel('Markdown file').setInputFiles({ name: `e-${uid()}.md`, mimeType: 'text/markdown', buffer: Buffer.from(`# Enrich ${uid()}\n\nx`) });
+  await expect(async () => {
+    await page.getByRole('button', { name: 'Enrich all' }).click();
+    await expect(page.locator('[data-enrich-status]')).toContainText(/Done\. Added details to 0 of \d+|already have/, { timeout: 2000 });
+  }).toPass({ timeout: 30_000 });
+});

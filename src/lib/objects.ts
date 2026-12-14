@@ -142,11 +142,13 @@ export async function moveProperty(id: string, dir: -1 | 1): Promise<void> {
 type Row = Omit<Obj, 'props'> & { props: string };
 const toObj = (r: Row): Obj => ({ ...r, props: parseProps(r.props) });
 const OBJ_COLUMNS = 'id, type_id, title, notes, props, workspace_id, created_at, updated_at';
+// Lists only need the start of the notes (an ISBN line, a preview): whole books can be 200 KB each.
+const LIST_COLUMNS = OBJ_COLUMNS.replace('notes', 'substr(notes, 1, 4000) AS notes');
 
 export async function listObjects(typeId: string, scope: Scope = null): Promise<Obj[]> {
   const s = scopeSql(scope, 2);
   const { results } = await (await database())
-    .prepare(`SELECT ${OBJ_COLUMNS} FROM objects WHERE type_id = ?1 AND deleted_at IS NULL${s.sql} ORDER BY updated_at DESC`)
+    .prepare(`SELECT ${LIST_COLUMNS} FROM objects WHERE type_id = ?1 AND deleted_at IS NULL${s.sql} ORDER BY updated_at DESC`)
     .bind(typeId, ...s.args)
     .all<Row>();
   return results.map(toObj);
@@ -164,7 +166,7 @@ export async function searchObjects(query: string, typeId?: string, limit = 50):
   const q = `%${query.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
   const { results } = await (await database())
     .prepare(
-      `SELECT ${OBJ_COLUMNS} FROM objects WHERE deleted_at IS NULL AND (title LIKE ?1 ESCAPE '\\' OR notes LIKE ?1 ESCAPE '\\')
+      `SELECT ${LIST_COLUMNS} FROM objects WHERE deleted_at IS NULL AND (title LIKE ?1 ESCAPE '\\' OR notes LIKE ?1 ESCAPE '\\')
        ${typeId ? 'AND type_id = ?3' : ''} ORDER BY updated_at DESC LIMIT ?2`,
     )
     .bind(q, limit, ...(typeId ? [typeId] : []))
@@ -368,22 +370,51 @@ export async function mergeObjects(keepId: string, dropId: string): Promise<bool
 }
 
 /**
- * Look up a cover for an object whose type has a "Cover" URL property, and fill it (and an empty
- * ISBN) in. Returns the cover URL, or null when the type has no Cover property or nothing was found.
+ * Fill in a book's cover and details (Cover, ISBN, Publisher, Year, Author: whichever of those
+ * properties its type has) from Open Library or Google Books. Only empty values are filled,
+ * except the cover when `force` is set. Returns what changed, or null when there was nothing
+ * to look up or nothing was found.
  */
-export async function fillCover(id: string, force = false): Promise<string | null> {
+export async function fillCover(id: string, force = false): Promise<{ cover: string | null; filled: string[] } | null> {
   const o = await getObject(id);
   if (!o) return null;
   const props = await listProperties(o.type_id);
+  const prop = (name: string) => props.find((p) => p.name.toLowerCase() === name);
   const cover = props.find((p) => p.name.toLowerCase() === 'cover' && p.kind === 'url');
-  if (!cover || (!force && o.props[cover.id])) return (o.props[cover?.id ?? ''] as string) ?? null;
+  if (!cover) return null;
+  const empty = (name: string) => { const p = prop(name); return p && (o.props[p.id] === null || o.props[p.id] === undefined || o.props[p.id] === ''); };
+  if (!force && !['cover', 'isbn', 'publisher', 'year', 'author'].some(empty)) return { cover: (o.props[cover.id] as string) ?? null, filled: [] };
   const { findCover } = await import('./covers');
   const who = identity(o, props);
   const hit = await findCover({ isbn: who.isbn, title: o.title, author: who.author });
   if (!hit) return null;
-  const isbnProp = props.find((p) => p.name.toLowerCase() === 'isbn');
-  const next = { ...o.props, [cover.id]: hit.url };
-  if (isbnProp && !o.props[isbnProp.id] && hit.isbn) next[isbnProp.id] = hit.isbn;
-  await updateObject(id, { props: next });
-  return hit.url;
+  const next = { ...o.props };
+  const filled: string[] = [];
+  const set = (name: string, v: string | number | undefined, always = false) => {
+    const p = prop(name);
+    if (!p || v === undefined || v === '' || (!always && !empty(name))) return;
+    next[p.id] = p.kind === 'number' ? Number(v) : String(v);
+    filled.push(p.name);
+  };
+  set('cover', hit.url, force);
+  set('isbn', hit.isbn ?? who.isbn);
+  set('publisher', hit.publisher);
+  set('year', hit.year);
+  set('author', hit.author);
+  if (filled.length) await updateObject(id, { props: next });
+  return { cover: (next[cover.id] as string) ?? null, filled };
+}
+
+/** Objects of a type that have a Cover property and still miss one of the details enrichment fills. */
+export async function objectsToEnrich(typeId: string): Promise<{ id: string; title: string }[]> {
+  const props = await listProperties(typeId);
+  const ids = ['cover', 'isbn', 'publisher', 'year', 'author'].map((n) => props.find((p) => p.name.toLowerCase() === n)?.id).filter(Boolean) as string[];
+  if (!props.some((p) => p.name.toLowerCase() === 'cover' && p.kind === 'url')) return [];
+  const { results } = await (await database())
+    .prepare('SELECT id, title, props FROM objects WHERE type_id = ? AND deleted_at IS NULL ORDER BY created_at')
+    .bind(typeId)
+    .all<{ id: string; title: string; props: string }>();
+  return results
+    .filter((r) => { const v = parseProps(r.props); return ids.some((k) => v[k] === null || v[k] === undefined || v[k] === ''); })
+    .map(({ id, title }) => ({ id, title }));
 }

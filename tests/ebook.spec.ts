@@ -109,6 +109,14 @@ test.describe('duplicates and covers', () => {
     expect(byGoogle?.url).toBe('https://books.google.com/x?id=1');
     expect(await findCover({ title: 'Nothing' }, async () => { throw new Error('offline'); })).toBeNull();
   });
+  test('details: publisher, year and author come along, from Google Books when Open Library has none', async () => {
+    const { findCover } = await import('../src/lib/covers');
+    const res = (status: number, body?: unknown) => new Response(body ? JSON.stringify(body) : null, { status });
+    const hit = await findCover({ title: 'Range' }, async (u) =>
+      u.includes('search.json') ? res(200, { docs: [{ cover_i: 7, first_publish_year: 2019, author_name: ['David Epstein'] }] })
+        : res(200, { items: [{ volumeInfo: { publisher: 'Riverhead', publishedDate: '2021-05-25', industryIdentifiers: [{ type: 'ISBN_13', identifier: '9780735214484' }] } }] }));
+    expect(hit).toMatchObject({ url: 'https://covers.openlibrary.org/b/id/7-L.jpg', year: 2019, author: 'David Epstein', publisher: 'Riverhead', isbn: '9780735214484' });
+  });
 });
 
 test('importing the same book twice skips it; duplicates already there can be merged', async ({ page }) => {
@@ -143,4 +151,29 @@ test('importing the same book twice skips it; duplicates already there can be me
   await group.getByRole('button', { name: 'Merge into the first' }).click();
   await expect(page.locator(`[data-dupe-group="Twin ${id}"]`)).toHaveCount(0);
   await expect(page.locator('tr', { hasText: `win ${id}` })).toHaveCount(1);
+});
+
+test('Merge all folds every duplicate into the first', async ({ page }) => {
+  page.on('pageerror', (e) => { throw e; });
+  const id = uid();
+  // New book (by hand) doesn't check for duplicates, so this makes three of the same.
+  for (let n = 0; n < 3; n++) {
+    await page.goto('/types/book');
+    await expect(async () => {
+      await page.locator('main').getByRole('button', { name: 'New book' }).first().click();
+      await expect(page.getByLabel('Name of the new book')).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    await page.getByLabel('Name of the new book').fill(`Copy ${id}`);
+    await page.keyboard.press('Enter');
+    await expect(page.getByLabel('Book name')).toHaveValue(`Copy ${id}`);
+  }
+  await page.goto('/types/book');
+  await expect(page.locator('tr', { hasText: `Copy ${id}` })).toHaveCount(3);
+  // Retry the click until the page has hydrated; once all are merged the section goes away.
+  await expect(async () => {
+    const btn = page.getByRole('button', { name: /^Merge all \d+$/ });
+    if (await btn.isVisible()) await btn.click();
+    await expect(page.locator('tr', { hasText: `Copy ${id}` })).toHaveCount(1, { timeout: 3000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.locator(`[data-dupe-group="Copy ${id}"]`)).toHaveCount(0);
 });

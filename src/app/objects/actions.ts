@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { DEFAULT_WORKSPACE, listWorkspaces } from '@/lib/db';
 import {
-  addProperty, cleanOptions, createObject, createType, fillCover, findDuplicate, findOrCreate, getObject, getType, listProperties, listTypes, mergeObjects,
+  addProperty, cleanOptions, createObject, createType, duplicateGroups, fillCover, findDuplicate, objectsToEnrich, findOrCreate, getObject, getType, listProperties, listTypes, mergeObjects,
   moveProperty, removeObject, removeProperty, removeType, setLinks, updateObject, updateProperty, updateType,
 } from '@/lib/objects';
 import { isKind, parseMarkdownImport, parseValue, takeObjectRefs } from '@/lib/object-logic';
@@ -199,9 +199,43 @@ export async function importMarkdown(typeId: string, filename: string, text: str
 /** The "Find cover" button on an object: look again, even when it has one. */
 export async function fetchCoverAction(form: FormData) {
   const id = text(form, 'id');
-  const url = coverLookupOn() ? await fillCover(id, true).catch(() => null) : null;
+  const r = coverLookupOn() ? await fillCover(id, true).catch(() => null) : null;
   revalidatePath(`/o/${id}`);
-  redirect(`/o/${id}?cover=${url ? 'found' : 'none'}`);
+  redirect(`/o/${id}?cover=${r?.cover ? 'found' : 'none'}`);
+}
+
+/** "Enrich all" on a type: the objects that still miss a cover or details. */
+export async function toEnrichAction(typeId: string): Promise<{ id: string; title: string }[]> {
+  return objectsToEnrich(typeId);
+}
+
+/** One object of "Enrich all": fill its empty cover and details. The page loops over them one by one. */
+export async function enrichAction(id: string): Promise<{ filled: string[] } | null> {
+  if (!coverLookupOn()) return null;
+  const r = await fillCover(id).catch(() => null);
+  return r ? { filled: r.filled } : null;
+}
+
+/**
+ * "Merge all duplicates": a few merges per call, so one request stays well under the per-request
+ * query limit. Returns how many duplicates are left; the button calls again until that is 0.
+ */
+export async function mergeSomeAction(typeId: string): Promise<{ merged: number; left: number }> {
+  const groups = await duplicateGroups(typeId);
+  let merged = 0;
+  for (const g of groups) for (const o of g.slice(1)) {
+    if (merged >= 5) break;
+    if (await mergeObjects(g[0].id, o.id)) merged++;
+  }
+  const left = groups.reduce((n, g) => n + g.length - 1, 0) - merged;
+  if (!left) revalidatePath('/', 'layout');
+  return { merged, left };
+}
+
+/** After "Enrich all": show the new covers and values. */
+export async function enrichDoneAction(typeId: string) {
+  revalidatePath(`/types/${typeId}`);
+  revalidatePath('/', 'layout');
 }
 
 /** Merge a duplicate into the one to keep (from the type's "Possible duplicates" list). */
