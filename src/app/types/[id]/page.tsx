@@ -1,21 +1,26 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Settings2 } from 'lucide-react';
-import { duplicateGroups, getType, listObjects, listProperties, outgoingMany } from '@/lib/objects';
+import { duplicateGroups, getType, getTypeView, listObjects, listProperties, outgoingMany, type Obj, type ObjectProperty } from '@/lib/objects';
 import { mergeAction } from '../../objects/actions';
-import { showValue } from '@/lib/object-logic';
+import { choices, showValue } from '@/lib/object-logic';
+import { applyView, paramsFromQuery, parseView, viewInParams } from '@/lib/object-view';
 import { currentScope } from '@/lib/scope';
 import { goalColor } from '@/lib/goals';
 import { NewObjectButton } from '../../objects/new-object';
 import { MarkdownDrop } from '../../objects/markdown-drop';
 import { EnrichButton } from '../../objects/enrich-button';
 import { MergeAllButton } from '../../objects/merge-all-button';
+import { ViewToolbar } from '../../objects/view-toolbar';
 
 export const dynamic = 'force-dynamic';
 
 
-export default async function TypePage({ params }: { params: Promise<{ id: string }> }) {
+type SP = Record<string, string | string[] | undefined>;
+
+export default async function TypePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<SP> }) {
   const { id } = await params;
+  const sp = await searchParams;
   const t = await getType(id);
   if (!t) notFound();
   const scope = await currentScope();
@@ -23,6 +28,27 @@ export default async function TypePage({ params }: { params: Promise<{ id: strin
   // A "Cover" URL shows as a thumbnail by the name, not as a column.
   const cover = props.find((p) => p.kind === 'url' && p.name.toLowerCase() === 'cover');
   const cols = props.filter((p) => p !== cover).slice(0, 6);
+  // Sort, filters and layout: from the URL, else as this type was last left.
+  const view = parseView(viewInParams(sp) ? sp : paramsFromQuery(await getTypeView(id)));
+  const shown = applyView(objects, view, props, links);
+  const toolbarProps = props.filter((p) => p !== cover).map((p) => ({
+    id: p.id, name: p.name, kind: p.kind,
+    choices: p.kind === 'select' ? choices(p.options) : [],
+    targets: p.kind === 'object'
+      ? [...new Map(objects.flatMap((o) => links.get(o.id)?.get(p.id) ?? []).map((x) => [x.id, { id: x.id, title: x.title }])).values()].sort((a, b) => a.title.localeCompare(b.title))
+      : [],
+  }));
+  const cell = (o: Obj, p: ObjectProperty) =>
+    p.kind === 'object'
+      ? (links.get(o.id)?.get(p.id) ?? []).map((x, i) => <span key={x.id}>{i > 0 && ', '}<Link href={`/o/${x.id}`} className="hover:underline">{x.title}</Link></span>)
+      : p.kind === 'url' && o.props[p.id]
+        ? <a href={String(o.props[p.id])} target="_blank" rel="noreferrer" className="hover:underline">{showValue(p.kind, o.props[p.id])}</a>
+        : showValue(p.kind, o.props[p.id]);
+  const thumb = (o: Obj, cls: string) => cover && (o.props[cover.id]
+    ? <img src={String(o.props[cover.id])} alt="" loading="lazy" referrerPolicy="no-referrer" className={`${cls} shrink-0 bg-muted object-cover`} />
+    : <span aria-hidden="true" className={`${cls} flex shrink-0 items-center justify-center bg-muted text-muted-foreground`}>{cls.includes('aspect') ? t.icon : ''}</span>);
+  // The first two filled properties, for list rows and gallery cards.
+  const summary = (o: Obj) => cols.filter((p) => p.kind !== 'object' ? o.props[p.id] !== undefined && o.props[p.id] !== null && o.props[p.id] !== '' : (links.get(o.id)?.get(p.id) ?? []).length).slice(0, 2);
 
   return (
     <div data-wide>
@@ -53,39 +79,62 @@ export default async function TypePage({ params }: { params: Promise<{ id: strin
           No {t.plural.toLowerCase()} yet. Press <kbd className="rounded border border-border px-1 text-[11px]">Ctrl ⇧ N</kbd>, or type <code className="rounded bg-muted px-1">/{t.name.toLowerCase()}/Name/</code> in a task.
         </p>
       ) : (
-        <div className="mt-3 overflow-x-auto rounded-xl border border-border bg-card">
-          <table className="w-full text-sm" aria-label={t.plural}>
-            <thead>
-              <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                <th scope="col" className="px-3.5 py-2 font-medium">Name</th>
-                {cols.map((p) => <th key={p.id} scope="col" className="px-3 py-2 font-medium">{p.name}</th>)}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {objects.map((o) => (
-                <tr key={o.id} data-object={o.id}>
-                  <td className="max-w-72 truncate px-3.5 py-2">
-                    <Link href={`/o/${o.id}`} className="flex items-center gap-2.5 font-medium hover:underline">
-                      {cover && (o.props[cover.id]
-                        ? <img src={String(o.props[cover.id])} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-10 w-7 shrink-0 rounded-sm bg-muted object-cover" />
-                        : <span aria-hidden="true" className="h-10 w-7 shrink-0 rounded-sm bg-muted" />)}
-                      <span className="truncate">{o.title}</span>
-                    </Link>
-                  </td>
-                  {cols.map((p) => (
-                    <td key={p.id} className="max-w-56 truncate px-3 py-2 text-muted-foreground">
-                      {p.kind === 'object'
-                        ? (links.get(o.id)?.get(p.id) ?? []).map((x, i) => <span key={x.id}>{i > 0 && ', '}<Link href={`/o/${x.id}`} className="hover:underline">{x.title}</Link></span>)
-                        : p.kind === 'url' && o.props[p.id]
-                          ? <a href={String(o.props[p.id])} target="_blank" rel="noreferrer" className="hover:underline">{showValue(p.kind, o.props[p.id])}</a>
-                          : showValue(p.kind, o.props[p.id])}
-                    </td>
-                  ))}
-                </tr>
+        <>
+          <div className="mt-4"><ViewToolbar typeId={t.id} view={view} props={toolbarProps} shown={shown.length} total={objects.length} /></div>
+          {shown.length === 0 ? (
+            <p className="mt-3 rounded-xl border border-dashed border-border px-6 py-8 text-center text-sm text-muted-foreground">No {t.plural.toLowerCase()} match.</p>
+          ) : view.layout === 'gallery' ? (
+            <ul aria-label={t.plural} data-layout="gallery" className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              {shown.map((o) => (
+                <li key={o.id} data-object={o.id} className="overflow-hidden rounded-xl border border-border bg-card">
+                  <Link href={`/o/${o.id}`} className="block hover:bg-muted/40">
+                    {cover ? thumb(o, 'aspect-[2/3] w-full text-3xl') : null}
+                    <div className="space-y-0.5 p-2.5">
+                      <p className="line-clamp-2 text-sm font-medium">{o.title}</p>
+                      {summary(o).map((p) => <p key={p.id} className="truncate text-xs text-muted-foreground">{p.kind === 'object' ? (links.get(o.id)?.get(p.id) ?? []).map((x) => x.title).join(', ') : showValue(p.kind, o.props[p.id])}</p>)}
+                    </div>
+                  </Link>
+                </li>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </ul>
+          ) : view.layout === 'list' ? (
+            <ul aria-label={t.plural} data-layout="list" className="mt-3 divide-y divide-border rounded-xl border border-border bg-card">
+              {shown.map((o) => (
+                <li key={o.id} data-object={o.id} className="flex items-center gap-3 px-3.5 py-2 text-sm">
+                  {thumb(o, 'h-8 w-6 rounded-sm')}
+                  <Link href={`/o/${o.id}`} className="min-w-0 flex-1 truncate font-medium hover:underline">{o.title}</Link>
+                  <span className="hidden max-w-[50%] truncate text-xs text-muted-foreground sm:block">
+                    {summary(o).map((p, i) => <span key={p.id}>{i > 0 && ' · '}{cell(o, p)}</span>)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="mt-3 overflow-x-auto rounded-xl border border-border bg-card">
+              <table className="w-full text-sm" aria-label={t.plural} data-layout="table">
+                <thead>
+                  <tr className="border-b border-border text-left text-xs text-muted-foreground">
+                    <th scope="col" className="px-3.5 py-2 font-medium">Name</th>
+                    {cols.map((p) => <th key={p.id} scope="col" className="px-3 py-2 font-medium">{p.name}</th>)}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {shown.map((o) => (
+                    <tr key={o.id} data-object={o.id}>
+                      <td className="max-w-72 truncate px-3.5 py-2">
+                        <Link href={`/o/${o.id}`} className="flex items-center gap-2.5 font-medium hover:underline">
+                          {thumb(o, 'h-10 w-7 rounded-sm')}
+                          <span className="truncate">{o.title}</span>
+                        </Link>
+                      </td>
+                      {cols.map((p) => <td key={p.id} className="max-w-56 truncate px-3 py-2 text-muted-foreground">{cell(o, p)}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
 
       {dupes.length > 0 && (
