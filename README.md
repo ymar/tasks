@@ -9,6 +9,7 @@ A calm, single-user task list. Next.js 16 on Cloudflare Workers (OpenNext adapte
 - Workspaces: Personal and Work. The switcher at the top of the sidebar shows one or all; `@work` in quick add files a task there, and a task with a goal follows the goal. The week board's capacity always counts every workspace, because the hours are shared. Search looks everywhere.
 - Goal tree: yearly goals, quarterly goals under them, and monthly milestones under those (Goals, with a year switcher; in December it opens on next year). Tasks can link to any level, and finished work rolls up the tree in the weekly review and on every goal's page.
 - Weekly priorities: three to five per week on the week board, each tied to a goal, showing how the week's tasks under that goal stand. Today shows them above the day, and the review shows which were done and which were missed.
+- Objects, like Capacities: typed things besides tasks (People, Organizations, Meetings, Projects, Books to start, add your own under Object types), each type with its own properties (text, number, date, checkbox, choice, URL, link to other objects). Create one with Ctrl+Shift+N or "+ New" (pick a type, name it), a type's "+" in the sidebar, "New meeting" in Ctrl+K, or inline: `/meeting/Weekly standup/` in a task title or any notes makes or finds it and links it. Objects link to each other and to tasks, and every object page shows its tasks and what links to it.
 - No auth code. Put Cloudflare Access in front before exposing it.
 
 ## Develop

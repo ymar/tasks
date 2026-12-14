@@ -21,6 +21,7 @@ import {
   saveWeek,
   searchTasks,
   setDone,
+  setIced,
   today,
   updateTask,
   weekTasks,
@@ -29,6 +30,8 @@ import {
   type TaskPatch,
 } from './db';
 import { subtree } from './rollup';
+import { addLinks, addTaskObjects, findOrCreate, getObject, listProperties, listTypes, outgoing, searchObjects, taskObjects, updateObject, type Obj, type ObjectProperty } from './objects';
+import { findType, parseValue } from './object-logic';
 import { REPEATS } from './task-logic';
 import { mondayOf, weekRange } from './week';
 import { readCalendars } from './calendar';
@@ -58,6 +61,7 @@ function shape(t: Task, goals: Map<string, Goal>) {
     goal: t.goal_id ? { id: t.goal_id, name: goals.get(t.goal_id)?.path ?? null } : null,
     workspace: t.workspace_id,
     done_at: t.done_at,
+    ...(t.iced_at ? { iced: true } : {}),
     ...(t.carries ? { carried: t.carries } : {}),
   };
 }
@@ -98,7 +102,15 @@ const taskFields = {
   estimate_minutes: z.number().int().positive().max(14 * 24 * 60).nullable().optional(),
   repeat: REPEAT.nullable().optional().describe('Repeats from its date. A repeating task without a date starts today'),
   goal_id: z.string().nullable().optional().describe('Goal id from list_goals'),
+  icebox: z
+    .boolean()
+    .optional()
+    .describe('true parks it in the Icebox (someday, not committed to; clears date, time and deadline). false takes it out, back to the Inbox. Giving it a date or deadline also takes it out'),
 };
+/** An Icebox task has no day: a date or deadline and icebox: true contradict each other. */
+function checkIcebox(a: { icebox?: boolean; date?: string | null; deadline?: string | null; repeat?: string | null }) {
+  if (a.icebox && (a.date || a.deadline || a.repeat)) throw new ToolError('An Icebox task has no date, deadline or repeat. Drop those, or leave icebox out.');
+}
 
 export function buildMcpServer(): McpServer {
   const server = new McpServer(
@@ -115,7 +127,7 @@ export function buildMcpServer(): McpServer {
     {
       title: 'List tasks',
       description:
-        'Open tasks in one view. today: planned or due today or earlier (overdue included). week: the next 7 days after today. inbox: no date and no deadline. scheduled: everything after today. done: the 50 most recently finished.',
+        'Open tasks in one view. today: planned or due today or earlier (overdue included). week: the next 7 days after today. inbox: no date and no deadline, not iced. icebox: parked someday tasks (most recently parked first). scheduled: everything after today. done: the 50 most recently finished.',
       inputSchema: { view: z.enum(VIEWS).default('today'), workspace: WORKSPACE.optional().describe('Only this workspace; omit for all') },
       annotations: { readOnlyHint: true },
     },
@@ -160,12 +172,13 @@ export function buildMcpServer(): McpServer {
     'create_task',
     {
       title: 'Create a task',
-      description: 'Add a task. Without a date or deadline it lands in the Inbox.',
+      description: 'Add a task. Without a date or deadline it lands in the Inbox; with icebox: true it is parked in the Icebox instead.',
       inputSchema: { title: z.string().trim().min(1).max(500), ...taskFields, workspace: WORKSPACE.optional().describe('Defaults to the goal\'s workspace, else "personal"') },
     },
     (a) =>
       run(async () => {
         await checkRefs(a);
+        checkIcebox(a);
         if (a.time && !a.date) throw new ToolError('A time needs a date.');
         const goal = a.goal_id ? await getGoal(a.goal_id) : null;
         const id = await createTask({
@@ -179,6 +192,7 @@ export function buildMcpServer(): McpServer {
           workspace_id: a.workspace ?? goal?.workspace_id,
         });
         if (a.notes || a.deadline) await updateTask(id, { notes: a.notes ?? '', deadline: a.deadline ?? null });
+        if (a.icebox) await setIced(id, true);
         return shape((await getTask(id))!, await goalMap());
       }),
   );
@@ -191,18 +205,23 @@ export function buildMcpServer(): McpServer {
       inputSchema: { id: z.string(), title: z.string().trim().min(1).max(500).optional(), ...taskFields, workspace: WORKSPACE.optional() },
       annotations: { idempotentHint: true },
     },
-    ({ id, estimate_minutes, workspace, ...rest }) =>
+    ({ id, estimate_minutes, workspace, icebox, ...rest }) =>
       run(async () => {
         const current = await mustGetTask(id);
         await checkRefs({ goal_id: rest.goal_id, workspace });
+        checkIcebox({ icebox, ...rest });
         const patch: TaskPatch = { ...rest } as TaskPatch;
         if (estimate_minutes !== undefined) patch.estimate = estimate_minutes;
         if (workspace !== undefined) patch.workspace_id = workspace;
         const date = 'date' in patch ? patch.date : current.date;
         const time = 'time' in patch ? patch.time : current.time;
-        if (time && !date) throw new ToolError('A time needs a date. Clear the time too, or keep a date.');
+        if (time && !date && !icebox) throw new ToolError('A time needs a date. Clear the time too, or keep a date.');
+        if (icebox && current.repeat && !('repeat' in patch && patch.repeat === null)) throw new ToolError('A repeating task can\'t go to the Icebox. Pass repeat: null too.');
         if (patch.repeat && !date) patch.date = await today();
         await updateTask(id, patch);
+        // Out of the Icebox without a day goes back to the Inbox; a date or deadline already took it out.
+        if (icebox === true) await setIced(id, true);
+        else if (icebox === false && current.iced_at && !patch.date && !patch.deadline) await setIced(id, false);
         return shape((await getTask(id))!, await goalMap());
       }),
   );
@@ -317,5 +336,94 @@ export function buildMcpServer(): McpServer {
       }),
   );
 
+  server.registerTool(
+    'list_objects',
+    {
+      title: 'List object types and objects',
+      description:
+        'Objects are typed things besides tasks (Person, Meeting, Project, Book, or types Ymar made), each with its own properties, linked to each other and to tasks. ' +
+        'Without arguments: the types and their properties. With query and/or type: matching objects (max 50) with their property values and links.',
+      inputSchema: { query: z.string().optional().describe('Words in the name or notes'), type: z.string().optional().describe('Type id or name, e.g. "meeting"'), task_id: z.string().optional().describe('Objects linked to this task') },
+      annotations: { readOnlyHint: true },
+    },
+    ({ query, type, task_id }) =>
+      run(async () => {
+        const [types, props] = await Promise.all([listTypes(), listProperties()]);
+        if (task_id) return { objects: await taskObjects(task_id) };
+        if (query === undefined && type === undefined) {
+          return { types: types.map((t) => ({ id: t.id, name: t.name, plural: t.plural, count: t.count, properties: props.filter((p) => p.type_id === t.id).map(propShape) })) };
+        }
+        const t = type ? findType(type, types) : undefined;
+        if (type && !t) throw new ToolError(`Unknown type "${type}". Call list_objects without arguments for the types.`);
+        const found = await searchObjects(query ?? '', t?.id);
+        return { objects: await Promise.all(found.map((o) => objectShape(o, props))) };
+      }),
+  );
+
+  server.registerTool(
+    'create_object',
+    {
+      title: 'Create an object',
+      description:
+        'Create an object of a type, or reuse the one with the same type and name. properties: by property name; object-link properties take names of objects ' +
+        '(of the target type) and create the ones that are missing. task_ids: tasks to link it to.',
+      inputSchema: {
+        type: z.string().describe('Type id or name'),
+        title: z.string().trim().min(1).max(300),
+        properties: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string())])).optional(),
+        notes: z.string().max(50_000).optional(),
+        task_ids: z.array(z.string()).optional(),
+        workspace: WORKSPACE.optional(),
+      },
+    },
+    (a) =>
+      run(async () => {
+        await checkRefs({ workspace: a.workspace });
+        const types = await listTypes();
+        const t = findType(a.type, types);
+        if (!t) throw new ToolError(`Unknown type "${a.type}". Call list_objects without arguments for the types.`);
+        const props = await listProperties(t.id);
+        const values: Record<string, unknown> = {};
+        const links: [string, string[]][] = [];
+        for (const [name, v] of Object.entries(a.properties ?? {})) {
+          const p = props.find((x) => x.name.toLowerCase() === name.toLowerCase());
+          if (!p) throw new ToolError(`${t.name} has no property "${name}". It has: ${props.map((x) => x.name).join(', ') || 'none'}.`);
+          if (p.kind === 'object') {
+            if (!p.options) throw new ToolError(`"${p.name}" links to any type; link those objects in the app.`);
+            const names = Array.isArray(v) ? v : [String(v)];
+            links.push([p.id, await Promise.all(names.map((n) => findOrCreate({ typeId: p.options, title: n }, a.workspace)))]);
+          } else {
+            values[p.id] = parseValue(p.kind, Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'on' : '') : String(v), p.options);
+          }
+        }
+        // Same type and name: the existing one gets the new values, so a repeat call doesn't duplicate.
+        const id = await findOrCreate({ typeId: t.id, title: a.title }, a.workspace);
+        const current = (await getObject(id))!;
+        await updateObject(id, { props: { ...current.props, ...values }, ...(a.notes ? { notes: a.notes } : {}) });
+        for (const [pid, ids] of links) await addLinks(id, pid, ids);
+        for (const task of a.task_ids ?? []) { await mustGetTask(task); await addTaskObjects(task, [id]); }
+        return objectShape((await getObject(id))!, await listProperties());
+      }),
+  );
+
   return server;
+}
+
+const propShape = (p: ObjectProperty) => ({ name: p.name, kind: p.kind, ...(p.kind === 'select' ? { choices: p.options.split('\n') } : {}), ...(p.kind === 'object' && p.options ? { links_to: p.options } : {}) });
+
+/** An object as Claude sees it: properties by name, links by name. */
+async function objectShape(o: Obj, props: ObjectProperty[]) {
+  const out = await outgoing(o.id);
+  const properties: Record<string, unknown> = {};
+  for (const p of props.filter((x) => x.type_id === o.type_id)) {
+    if (p.kind === 'object') { const l = out.get(p.id); if (l?.length) properties[p.name] = l.map((x) => ({ id: x.id, title: x.title })); }
+    else if (o.props[p.id] !== null && o.props[p.id] !== undefined) properties[p.name] = o.props[p.id];
+  }
+  const related = out.get('') ?? [];
+  return {
+    id: o.id, type: o.type_id, title: o.title, properties,
+    ...(related.length ? { related: related.map((x) => ({ id: x.id, type: x.type_id, title: x.title })) } : {}),
+    ...(o.notes ? { notes: o.notes } : {}),
+    workspace: o.workspace_id,
+  };
 }

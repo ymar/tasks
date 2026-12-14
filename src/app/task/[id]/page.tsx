@@ -10,13 +10,15 @@ import { blockerCandidates, getTask, listGoals, listSteps, listWorkspaces, taskL
 import { formatMinutes } from '@/lib/duration';
 import { StepTitle } from './step-title';
 import { GoalOptions } from '../../goal-options';
+import { ObjectPicker } from '../../objects/object-picker';
+import { allObjectRefs, listTypes, taskObjects } from '@/lib/objects';
 
 export const dynamic = 'force-dynamic';
 
 export default async function TaskPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
   const [{ id }, { error }] = await Promise.all([params, searchParams]);
-  const [t, goals, wsList, steps, links, candidates] = await Promise.all([
-    getTask(id), listGoals(true), listWorkspaces(), listSteps(id), taskLinks(id), blockerCandidates(id),
+  const [t, goals, wsList, steps, links, candidates, linked, objects, types] = await Promise.all([
+    getTask(id), listGoals(true), listWorkspaces(), listSteps(id), taskLinks(id), blockerCandidates(id), taskObjects(id), allObjectRefs(), listTypes(),
   ]);
   if (!t) notFound();
   const shown = goals.filter((g) => !g.archived_at || g.id === t.goal_id);
@@ -36,6 +38,9 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           <p className="text-sm text-amber-700 dark:text-amber-400" data-blocked-note>
             Blocked: waiting on {openBlockers.length === 1 ? <Link href={`/task/${openBlockers[0].id}`} className="underline">{openBlockers[0].title}</Link> : `${openBlockers.length} tasks`}.
           </p>
+        )}
+        {t.iced_at && !t.done_at && (
+          <p className="text-sm text-muted-foreground" data-iced-note>In the Icebox. Give it a day or a deadline to take it out.</p>
         )}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5"><Label htmlFor="f-date">Planned for</Label><Input type="date" id="f-date" name="date" defaultValue={t.date ?? ''} /></div>
@@ -60,6 +65,10 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           <div className="space-y-1.5"><Label htmlFor="f-priority">Priority</Label>
             <select id="f-priority" name="priority" defaultValue={t.priority ?? ''} className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm"><option value="">None</option><option>High</option><option>Medium</option><option>Low</option></select>
           </div>
+        </div>
+        <div className="space-y-1.5">
+          <span className="text-sm font-medium">Linked objects</span>
+          <ObjectPicker name="objects" label="Linked objects" initial={linked} objects={objects} types={types.map(({ id, name, plural, icon }) => ({ id, name, plural, icon }))} />
         </div>
         {t.carries > 0 && !t.done_at && <p className="text-sm text-muted-foreground">Pushed on {t.carries === 1 ? 'once' : `${t.carries} times`} without getting done.</p>}
         <div className="space-y-1.5"><Label htmlFor="f-notes">Notes</Label><Textarea id="f-notes" name="notes" defaultValue={t.notes} rows={8} /></div>

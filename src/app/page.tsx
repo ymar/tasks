@@ -1,8 +1,10 @@
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addTask, wrapUp } from './actions';
+import { Scratchpad } from './scratchpad';
+import { ParkedPanel } from './parked-panel';
 import TaskRow from './task-row';
-import { VIEWS, cf, dayHours, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task, type View } from '@/lib/db';
+import { VIEWS, cf, dayHours, getScratchpad, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task, type View } from '@/lib/db';
 import { Priorities } from './priorities';
 import { mondayOf } from '@/lib/week';
 import { currentScope } from '@/lib/scope';
@@ -15,11 +17,12 @@ import { Agenda, CapacityBar, DayEvents, visibleEvents } from './calendar-events
 
 export const dynamic = 'force-dynamic';
 
-const NAMES: Record<View, string> = { today: 'Today', week: 'Next 7 days', inbox: 'Inbox', scheduled: 'Scheduled', done: 'Done' };
+const NAMES: Record<View, string> = { today: 'Today', week: 'Next 7 days', inbox: 'Inbox', icebox: 'Icebox', scheduled: 'Scheduled', done: 'Done' };
 const EMPTY: Record<View, string> = {
   today: 'Nothing for today. Enjoy it, or pull something from the Inbox.',
   week: 'The next seven days are clear.',
   inbox: 'Inbox zero. Tasks without a date land here.',
+  icebox: 'No parked tasks yet. Add a [] item to the note and press Ctrl+Enter, or send a task here from its ⋯ menu.',
   scheduled: 'Nothing scheduled for later.',
   done: 'Nothing done yet.',
 };
@@ -28,7 +31,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
   const { view: v, wrapped } = await searchParams;
   const view: View = (VIEWS as readonly string[]).includes(v ?? '') ? (v as View) : 'today';
   const scope = await currentScope();
-  const [tasks, t, goalList, wsList, hours] = await Promise.all([listTasks(view, scope), today(), listGoals(true), listWorkspaces(), dayHours()]);
+  const [tasks, t, goalList, wsList, hours, scratch] = await Promise.all([listTasks(view, scope), today(), listGoals(true), listWorkspaces(), dayHours(), view === 'icebox' ? getScratchpad(scope) : '']);
   const goals = new Map(goalList.map((g) => [g.id, g]));
   // Today shows the week's priorities above the day, so the day gets planned against them.
   const monday = mondayOf(t);
@@ -51,13 +54,15 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
 
   // Next 7 days: one column per day, tomorrow first, like the week board.
   const board = view === 'week';
+  // The Icebox is a canvas: the note takes the page, parked tasks sit beside it.
+  const icebox = view === 'icebox';
   const next7 = board ? Array.from({ length: 7 }, (_, i) => addDays(t, i + 1)) : [];
   const nextDays: [string, string][] = next7.map((d) => [d, fmt(d, { weekday: 'long' })]);
   const boardRow = (x: Task) => <TaskRow key={x.id} task={x} today={t} goal={x.goal_id ? goals.get(x.goal_id) : undefined} workspace={scope ? undefined : workspaces.get(x.workspace_id)} days={nextDays} compact />;
 
   return (
     // The board takes the whole canvas: full width, and on large screens the columns run to the bottom.
-    <div data-full={board || undefined} className={board ? 'flex flex-col lg:h-[calc(100svh-6rem)]' : undefined}>
+    <div data-full={board || icebox || undefined} className={board || icebox ? 'flex flex-col lg:h-[calc(100svh-6rem)]' : undefined}>
       <div className={`flex items-end justify-between gap-3 ${board ? 'flex-wrap gap-y-4' : ''}`}>
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">{NAMES[view]}</h1>
         {board && (
@@ -82,12 +87,22 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
       {view === 'today' && calendar && (
         <Agenda events={visibleEvents(calendar.days.get(t), scope)} busy={calendar.days.get(t)?.busy ?? 0} tz={tz} workspaces={wsNames} />
       )}
-      {!board && <form action={addTask} className="mt-6 flex gap-2">
+      {icebox && (
+        <div className="mt-4 flex min-h-0 flex-1 flex-col gap-4 lg:flex-row">
+          <Scratchpad initial={scratch} />
+          <ParkedPanel count={tasks.length}>
+            {tasks.length === 0
+              ? <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">{EMPTY.icebox}</p>
+              : <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{tasks.map(row)}</ul>}
+          </ParkedPanel>
+        </div>
+      )}
+      {!board && view !== 'icebox' && <form action={addTask} className="mt-6 flex gap-2">
         <Input name="title" required autoFocus autoComplete="off" aria-label="New task" placeholder="New task… try “Call Julie !! friday 2pm 30m”" className="h-9 min-w-0 flex-1" />
         <Button type="submit" size="lg">Add</Button>
       </form>}
 
-      {view === 'week' ? (
+      {icebox ? null : view === 'week' ? (
         <div className="-mx-4 mt-5 grid snap-x snap-mandatory auto-cols-[80%] grid-flow-col gap-3 overflow-x-auto px-4 pb-2 [contain:inline-size] sm:auto-cols-[15rem] lg:mx-0 lg:min-h-0 lg:flex-1 lg:auto-cols-[minmax(7.5rem,1fr)] lg:px-0">
           {next7.map((d) => {
             const rows = groups.get(d) ?? [];
@@ -117,7 +132,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
           })}
         </div>
       ) : tasks.length === 0 ? (
-        <p className="mt-8 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">{EMPTY[view]}</p>
+        <p className={`mt-8 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground`}>{EMPTY[view]}</p>
       ) : view === 'scheduled' ? (
         [...groups].map(([day, rows]) => (
           <section key={day} className="mt-6" aria-label={dayLabel(day)}>
@@ -126,7 +141,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
           </section>
         ))
       ) : (
-        <ul className="mt-6 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{tasks.map(row)}</ul>
+        <ul className={`mt-6 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card`}>{tasks.map(row)}</ul>
       )}
     </div>
   );
