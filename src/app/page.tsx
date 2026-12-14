@@ -1,8 +1,9 @@
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addTask, wrapUp } from './actions';
+import { Scratchpad } from './scratchpad';
 import TaskRow from './task-row';
-import { VIEWS, dayHours, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task, type View } from '@/lib/db';
+import { VIEWS, dayHours, getScratchpad, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task, type View } from '@/lib/db';
 import { Priorities } from './priorities';
 import { mondayOf } from '@/lib/week';
 import { currentScope } from '@/lib/scope';
@@ -18,7 +19,7 @@ const EMPTY: Record<View, string> = {
   today: 'Nothing for today. Enjoy it, or pull something from the Inbox.',
   week: 'The next seven days are clear.',
   inbox: 'Inbox zero. Tasks without a date land here.',
-  icebox: 'The Icebox is empty. Park someday tasks here to keep the Inbox clear.',
+  icebox: 'No parked tasks yet. Start a line above with [] to make one, or send a task here from its ⋯ menu.',
   scheduled: 'Nothing scheduled for later.',
   done: 'Nothing done yet.',
 };
@@ -27,7 +28,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
   const { view: v, wrapped } = await searchParams;
   const view: View = (VIEWS as readonly string[]).includes(v ?? '') ? (v as View) : 'today';
   const scope = await currentScope();
-  const [tasks, t, goalList, wsList, hours] = await Promise.all([listTasks(view, scope), today(), listGoals(true), listWorkspaces(), dayHours()]);
+  const [tasks, t, goalList, wsList, hours, scratch] = await Promise.all([listTasks(view, scope), today(), listGoals(true), listWorkspaces(), dayHours(), view === 'icebox' ? getScratchpad(scope) : '']);
   const goals = new Map(goalList.map((g) => [g.id, g]));
   // Today shows the week's priorities above the day, so the day gets planned against them.
   const monday = mondayOf(t);
@@ -74,11 +75,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
         <p role="status" className="mt-3 text-sm text-muted-foreground">Day wrapped up. {Number(wrapped) === 1 ? '1 task moved' : `${Number(wrapped) || 0} tasks moved`} to the next weekday.</p>
       )}
       {view === 'icebox' && (
-        <p className="mt-2 text-sm text-muted-foreground">Someday tasks you aren&apos;t committing to. They stay out of the Inbox until you give them a day or send them back.</p>
+        <>
+          <p className="mt-2 text-sm text-muted-foreground">A scratchpad for someday stuff. Lines starting with [] become tasks you aren&apos;t committing to yet; they stay out of the Inbox until you give them a day.</p>
+          <Scratchpad initial={scratch} />
+          <h2 className="mt-8 text-xs font-medium uppercase tracking-wide text-muted-foreground">Parked tasks{tasks.length ? ` · ${tasks.length}` : ''}</h2>
+        </>
       )}
-      {!board && <form action={addTask} className="mt-6 flex gap-2">
-        {view === 'icebox' && <input type="hidden" name="icebox" value="1" />}
-        <Input name="title" required autoFocus autoComplete="off" aria-label="New task" placeholder={view === 'icebox' ? 'Park a someday task…' : 'New task… try “Call Julie !! friday 2pm 30m”'} className="h-9 min-w-0 flex-1" />
+      {!board && view !== 'icebox' && <form action={addTask} className="mt-6 flex gap-2">
+        <Input name="title" required autoFocus autoComplete="off" aria-label="New task" placeholder="New task… try “Call Julie !! friday 2pm 30m”" className="h-9 min-w-0 flex-1" />
         <Button type="submit" size="lg">Add</Button>
       </form>}
 
@@ -112,7 +116,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
           })}
         </div>
       ) : tasks.length === 0 ? (
-        <p className="mt-8 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">{EMPTY[view]}</p>
+        <p className={`${view === 'icebox' ? 'mt-2' : 'mt-8'} rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground`}>{EMPTY[view]}</p>
       ) : view === 'scheduled' ? (
         [...groups].map(([day, rows]) => (
           <section key={day} className="mt-6" aria-label={dayLabel(day)}>
@@ -121,7 +125,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
           </section>
         ))
       ) : (
-        <ul className="mt-6 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">{tasks.map(row)}</ul>
+        <ul className={`${view === 'icebox' ? 'mt-2' : 'mt-6'} divide-y divide-border overflow-hidden rounded-xl border border-border bg-card`}>{tasks.map(row)}</ul>
       )}
     </div>
   );

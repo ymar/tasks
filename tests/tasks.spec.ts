@@ -88,14 +88,22 @@ test('the Icebox parks a task out of the Inbox, and it can come back to the Inbo
   await expect(row(page, `Thaw ${id}`)).toBeVisible();
 });
 
-test('adding from the Icebox parks the task there; a day in the title does not', async ({ page }) => {
+test('the Icebox scratchpad saves as you type, and [] lines become Icebox tasks', async ({ page }) => {
   const id = uid();
   await view(page, 'Icebox');
-  await expect(page.getByLabel('New task')).toHaveAttribute('placeholder', /someday/);
-  await add(page, `Someday ${id}`);
-  await add(page, `Soon ${id} today`);
+  const pad = page.getByRole('textbox', { name: 'Scratchpad' });
+  await pad.fill(`Idea ${id}: maybe a newsletter\n[] Someday ${id}\n- [ ] Soon ${id} today\nmore thoughts ${id}`);
+  await expect(page.locator('[data-scratch-status="saved"]')).toBeVisible();
+  // The note survives a reload.
+  await page.reload();
+  await expect(pad).toHaveValue(new RegExp(`\\[\\] Someday ${id}`));
+  await page.getByRole('button', { name: 'Make 2 tasks' }).click();
   await expect(row(page, `Someday ${id}`)).toBeVisible();
+  await expect(pad).toHaveValue(`Idea ${id}: maybe a newsletter\nmore thoughts ${id}`);
+  // A day in the line plans it instead of parking it.
   await expect(row(page, `Soon ${id}`)).toHaveCount(0);
+  await page.reload();
+  await expect(pad).toHaveValue(`Idea ${id}: maybe a newsletter\nmore thoughts ${id}`);
   await row(page, `Someday ${id}`).getByRole('link', { name: `Someday ${id}` }).click();
   await expect(page.locator('[data-iced-note]')).toBeVisible();
   await view(page, 'Inbox');

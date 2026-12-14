@@ -5,7 +5,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import {
   DEFAULT_WORKSPACE, addBlocker, addPriority, addStep, createGoal, promoteStep, removeBlocker, removePriority, removeStep, renameStep, setPriorityDone, setStepDone, createTask, getGoal, listGoals, listWorkspaces, moveTask, removeTask, rollOver, saveWeek, setDayHours,
-  setDone, setIced, today, updateGoal, updateTask, wrapUpDay, type Goal, type MoveTarget, type Priority,
+  saveScratchpad, setDone, setIced, today, updateGoal, updateTask, wrapUpDay, type Goal, type MoveTarget, type Priority,
 } from '@/lib/db';
 import { GOAL_COLORS, takeGoalTag, takeWorkspaceTag } from '@/lib/goals';
 import { SCOPE_COOKIE, currentScope } from '@/lib/scope';
@@ -18,6 +18,7 @@ import { REPEATS, parseRepeat, parseTaskTitle } from '@/lib/task-logic';
 import { addTaskObjects, findOrCreate, getObject, listTypes, setTaskObjects } from '@/lib/objects';
 import { takeObjectRefs } from '@/lib/object-logic';
 import { resolvePicks } from './objects/actions';
+import { takeTaskLines } from '@/lib/scratchpad';
 
 const text = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
 const day = (v: string) => (isIsoDay(v) ? v : null);
@@ -25,7 +26,13 @@ const prio = (v: string): Priority | null => (v === 'High' || v === 'Medium' || 
 
 /** Quick add. "Call bank !! friday 2pm 30m" sets priority, date, time and estimate from the title. */
 export async function addTask(form: FormData) {
-  const typed = text(form, 'title').slice(0, 500);
+  await quickAdd(text(form, 'title'), form);
+  revalidatePath('/', 'layout');
+}
+
+/** Make one task from quick-add text. With icebox: "1" on the form it's parked, unless the text gives it a day. */
+async function quickAdd(input: string, form: FormData) {
+  const typed = input.slice(0, 500);
   if (!typed) return;
   const [now, goals, workspaces, scope, types] = await Promise.all([today(), listGoals(), listWorkspaces(), currentScope(), listTypes()]);
   // "Prep /meeting/Weekly standup/" links the task to that meeting (made if it doesn't exist).
@@ -60,7 +67,25 @@ export async function addTask(form: FormData) {
   await addTaskObjects(taskId, about ? [about.id, ...linked] : linked);
   // Added from the Icebox view: park it there, unless the title gave it a day.
   if (text(form, 'icebox') === '1' && !t.date && !r.repeat && !day(text(form, 'date'))) await setIced(taskId, true);
+}
+
+/** Autosave of the Icebox scratchpad. No revalidate: the page shouldn't re-render under your typing. */
+export async function saveScratchpadAction(note: string) {
+  await saveScratchpad(await currentScope(), note.slice(0, 100_000));
+}
+
+/**
+ * Turn the scratchpad's checkbox lines into Icebox tasks (quick-add syntax works, so a line with
+ * "friday" lands on Friday instead), and keep the rest as the note. Returns the note that stays.
+ */
+export async function scratchToTasks(note: string): Promise<string> {
+  const { tasks, rest } = takeTaskLines(note.slice(0, 100_000));
+  const form = new FormData();
+  form.set('icebox', '1');
+  for (const title of tasks.slice(0, 100)) await quickAdd(title, form);
+  await saveScratchpad(await currentScope(), rest);
   revalidatePath('/', 'layout');
+  return rest;
 }
 
 export async function toggleDone(form: FormData) {
