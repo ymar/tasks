@@ -418,3 +418,15 @@ export async function objectsToEnrich(typeId: string): Promise<{ id: string; tit
     .filter((r) => { const v = parseProps(r.props); return ids.some((k) => v[k] === null || v[k] === undefined || v[k] === ''); })
     .map(({ id, title }) => ({ id, title }));
 }
+
+/** A type's saved sort, filters and layout (a query string), so its page opens the way it was left. */
+export async function getTypeView(typeId: string): Promise<string> {
+  const r = await (await database()).prepare('SELECT value FROM settings WHERE key = ?').bind(`type_view:${typeId}`).first<{ value: string }>();
+  return r?.value ?? '';
+}
+export async function setTypeView(typeId: string, query: string): Promise<void> {
+  await (await database())
+    .prepare('INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2')
+    .bind(`type_view:${typeId}`, query.slice(0, 4000))
+    .run();
+}

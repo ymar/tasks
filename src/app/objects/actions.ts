@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { DEFAULT_WORKSPACE, listWorkspaces } from '@/lib/db';
 import {
-  addProperty, cleanOptions, createObject, createType, duplicateGroups, fillCover, findDuplicate, objectsToEnrich, findOrCreate, getObject, getType, listProperties, listTypes, mergeObjects,
+  addProperty, cleanOptions, createObject, createType, duplicateGroups, setTypeView, fillCover, findDuplicate, objectsToEnrich, findOrCreate, getObject, getType, listProperties, listTypes, mergeObjects,
   moveProperty, removeObject, removeProperty, removeType, setLinks, updateObject, updateProperty, updateType,
 } from '@/lib/objects';
 import { isKind, parseMarkdownImport, parseValue, takeObjectRefs } from '@/lib/object-logic';
@@ -260,4 +260,10 @@ export async function appendMarkdown(objectId: string, filename: string, text: s
   await updateObject(objectId, { notes: notes.slice(0, 400_000), props });
   revalidatePath(`/o/${objectId}`);
   return true;
+}
+
+/** Remember a type's sort, filters and layout. */
+export async function saveViewAction(typeId: string, query: string) {
+  if (!(await getType(typeId))) return;
+  await setTypeView(typeId, query);
 }
