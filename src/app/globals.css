@@ -178,3 +178,19 @@
     @apply bg-popover text-popover-foreground;
   }
 }
+/* Formatted markdown in an object's notes (no typography plugin). */
+.prose-notes > * + * { margin-top: 0.75em; }
+.prose-notes h1 { font-size: 1.5em; font-weight: 700; letter-spacing: -0.01em; margin-top: 1.2em; }
+.prose-notes h2 { font-size: 1.25em; font-weight: 650; margin-top: 1.1em; }
+.prose-notes h3 { font-size: 1.05em; font-weight: 600; margin-top: 1em; }
+.prose-notes > :first-child { margin-top: 0; }
+.prose-notes ul { list-style: disc; padding-left: 1.4em; }
+.prose-notes ol { list-style: decimal; padding-left: 1.4em; }
+.prose-notes li + li { margin-top: 0.25em; }
+.prose-notes blockquote { border-left: 3px solid var(--border); padding-left: 0.9em; color: var(--muted-foreground); }
+.prose-notes a { text-decoration: underline; text-underline-offset: 2px; }
+.prose-notes code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.9em; background: var(--muted); padding: 0.1em 0.3em; border-radius: 4px; }
+.prose-notes pre { background: var(--muted); padding: 0.75em 1em; border-radius: 8px; overflow-x: auto; }
+.prose-notes pre code { background: none; padding: 0; }
+.prose-notes hr { border-color: var(--border); margin: 1.5em 0; }
+.prose-notes strong { font-weight: 650; }

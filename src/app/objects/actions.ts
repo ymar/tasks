@@ -7,7 +7,7 @@ import {
   addProperty, cleanOptions, createObject, createType, findOrCreate, getObject, getType, listProperties, listTypes,
   moveProperty, removeObject, removeProperty, removeType, setLinks, updateObject, updateProperty, updateType,
 } from '@/lib/objects';
-import { isKind, parseValue, takeObjectRefs } from '@/lib/object-logic';
+import { isKind, parseMarkdownImport, parseValue, takeObjectRefs } from '@/lib/object-logic';
 import { GOAL_COLORS } from '@/lib/goals';
 import { currentScope } from '@/lib/scope';
 
@@ -161,4 +161,46 @@ export async function movePropertyAction(form: FormData) {
   await moveProperty(text(form, 'id'), text(form, 'dir') === 'up' ? -1 : 1);
   revalidatePath('/', 'layout');
   redirect(`/types/${typeId}/settings#properties`);
+}
+
+// ---------------------------------------------------------------- markdown drop
+
+/** Property values from an imported file's fields, matched to the type's properties by name. */
+async function fieldsToProps(typeId: string, fields: Record<string, string>): Promise<Record<string, unknown>> {
+  const props: Record<string, unknown> = {};
+  for (const p of await listProperties(typeId)) {
+    const v = fields[p.name.toLowerCase()];
+    if (v && p.kind !== 'object') {
+      const parsed = parseValue(p.kind, v, p.options);
+      if (parsed !== null) props[p.id] = parsed;
+    }
+  }
+  return props;
+}
+
+/**
+ * A markdown file dropped (or pasted) on a type's page: a new object, named from the file's
+ * front matter or first heading, with the rest as its notes. Returns the new id.
+ */
+export async function importMarkdown(typeId: string, filename: string, text: string): Promise<string | null> {
+  if (!(await getType(typeId)) || !text.trim()) return null;
+  const m = parseMarkdownImport(text.slice(0, 200_000), filename);
+  const id = await createObject({ type_id: typeId, title: m.title, notes: m.body.slice(0, 200_000), props: await fieldsToProps(typeId, m.fields), workspace_id: await workspaceNow() });
+  revalidatePath('/', 'layout');
+  return id;
+}
+
+/** A markdown file dropped on one object: added to the end of its notes; empty properties get filled. */
+export async function appendMarkdown(objectId: string, filename: string, text: string): Promise<boolean> {
+  const o = await getObject(objectId);
+  if (!o || !text.trim()) return false;
+  const m = parseMarkdownImport(text.slice(0, 200_000), filename);
+  const add = await fieldsToProps(o.type_id, m.fields);
+  const props = { ...add, ...Object.fromEntries(Object.entries(o.props).filter(([, v]) => v !== null && v !== '')) };
+  // Keep the file's heading when appending: it labels the added part.
+  const part = m.titleFrom === 'heading' && m.title !== o.title ? `# ${m.title}\n\n${m.body}` : m.body;
+  const notes = o.notes.trim() ? `${o.notes.trimEnd()}\n\n---\n\n${part}` : part;
+  await updateObject(objectId, { notes: notes.slice(0, 400_000), props });
+  revalidatePath(`/o/${objectId}`);
+  return true;
 }
