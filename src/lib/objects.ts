@@ -3,7 +3,7 @@
  * things of those types, linked to each other and to tasks. Same D1 database as tasks.
  */
 import { DEFAULT_WORKSPACE, database, type Scope } from './db';
-import { choices, isKind, parseProps, type ObjectRef, type PropertyKind } from './object-logic';
+import { choices, isKind, parseProps, sameThing, type ObjectRef, type PropertyKind } from './object-logic';
 import { slug } from './goals';
 
 const now = () => new Date().toISOString();
@@ -142,11 +142,13 @@ export async function moveProperty(id: string, dir: -1 | 1): Promise<void> {
 type Row = Omit<Obj, 'props'> & { props: string };
 const toObj = (r: Row): Obj => ({ ...r, props: parseProps(r.props) });
 const OBJ_COLUMNS = 'id, type_id, title, notes, props, workspace_id, created_at, updated_at';
+// Lists only need the start of the notes (an ISBN line, a preview): whole books can be 200 KB each.
+const LIST_COLUMNS = OBJ_COLUMNS.replace('notes', 'substr(notes, 1, 4000) AS notes');
 
 export async function listObjects(typeId: string, scope: Scope = null): Promise<Obj[]> {
   const s = scopeSql(scope, 2);
   const { results } = await (await database())
-    .prepare(`SELECT ${OBJ_COLUMNS} FROM objects WHERE type_id = ?1 AND deleted_at IS NULL${s.sql} ORDER BY updated_at DESC`)
+    .prepare(`SELECT ${LIST_COLUMNS} FROM objects WHERE type_id = ?1 AND deleted_at IS NULL${s.sql} ORDER BY updated_at DESC`)
     .bind(typeId, ...s.args)
     .all<Row>();
   return results.map(toObj);
@@ -164,7 +166,7 @@ export async function searchObjects(query: string, typeId?: string, limit = 50):
   const q = `%${query.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
   const { results } = await (await database())
     .prepare(
-      `SELECT ${OBJ_COLUMNS} FROM objects WHERE deleted_at IS NULL AND (title LIKE ?1 ESCAPE '\\' OR notes LIKE ?1 ESCAPE '\\')
+      `SELECT ${LIST_COLUMNS} FROM objects WHERE deleted_at IS NULL AND (title LIKE ?1 ESCAPE '\\' OR notes LIKE ?1 ESCAPE '\\')
        ${typeId ? 'AND type_id = ?3' : ''} ORDER BY updated_at DESC LIMIT ?2`,
     )
     .bind(q, limit, ...(typeId ? [typeId] : []))
@@ -307,4 +309,112 @@ export function cleanOptions(kind: PropertyKind, raw: string, typeIds: string[])
   if (kind === 'select') return choices(raw.replace(/,/g, '\n')).slice(0, 50).join('\n');
   if (kind === 'object') return typeIds.includes(raw) ? raw : '';
   return '';
+}
+
+// ---------------------------------------------------------------- duplicates and covers
+
+/** What makes an object recognisable as the same thing: title, and the Author and ISBN when the type has them. */
+export function identity(o: { title: string; notes: string; props: Record<string, unknown> }, props: ObjectProperty[]) {
+  const val = (name: string) => {
+    const p = props.find((x) => x.name.toLowerCase() === name);
+    const v = p ? o.props[p.id] : undefined;
+    return v === null || v === undefined ? '' : String(v);
+  };
+  const isbn = val('isbn') || (o.notes.match(/\bISBN[:\s]*([0-9Xx][0-9Xx -]{8,16}[0-9Xx])/)?.[1] ?? '');
+  return { title: o.title, author: val('author'), isbn };
+}
+
+/** An object of this type that is the same thing as the candidate, if there is one. */
+export async function findDuplicate(typeId: string, cand: { title: string; author?: string; isbn?: string }, except?: string): Promise<Obj | null> {
+  const [objects, props] = await Promise.all([listObjects(typeId), listProperties(typeId)]);
+  return objects.find((o) => o.id !== except && sameThing(cand, identity(o, props))) ?? null;
+}
+
+/** Groups of two or more objects that look like the same thing, oldest first in each group. */
+export async function duplicateGroups(typeId: string, scope: Scope = null): Promise<Obj[][]> {
+  const [objects, props] = await Promise.all([listObjects(typeId, scope), listProperties(typeId)]);
+  const list = [...objects].sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, 3000);
+  const ids = list.map((o) => identity(o, props));
+  const seen = new Set<number>();
+  const groups: Obj[][] = [];
+  for (let i = 0; i < list.length; i++) {
+    if (seen.has(i)) continue;
+    const g = [list[i]];
+    for (let j = i + 1; j < list.length; j++) if (!seen.has(j) && sameThing(ids[i], ids[j])) { g.push(list[j]); seen.add(j); }
+    if (g.length > 1) groups.push(g);
+  }
+  return groups;
+}
+
+/**
+ * Fold one object into another: its links and tasks move over, empty properties are filled
+ * from it, its notes are added below, and it is deleted.
+ */
+export async function mergeObjects(keepId: string, dropId: string): Promise<boolean> {
+  const [keep, drop] = await Promise.all([getObject(keepId), getObject(dropId)]);
+  if (!keep || !drop || keep.id === drop.id || keep.type_id !== drop.type_id) return false;
+  const d = await database();
+  await d.batch([
+    d.prepare('UPDATE OR IGNORE object_links SET from_id = ?1 WHERE from_id = ?2 AND to_id <> ?1').bind(keepId, dropId),
+    d.prepare('UPDATE OR IGNORE object_links SET to_id = ?1 WHERE to_id = ?2 AND from_id <> ?1').bind(keepId, dropId),
+    d.prepare('DELETE FROM object_links WHERE from_id = ?1 OR to_id = ?1').bind(dropId),
+    d.prepare('UPDATE OR IGNORE task_objects SET object_id = ?1 WHERE object_id = ?2').bind(keepId, dropId),
+    d.prepare('DELETE FROM task_objects WHERE object_id = ?').bind(dropId),
+  ]);
+  const props = { ...keep.props };
+  for (const [k, v] of Object.entries(drop.props)) if ((props[k] === null || props[k] === undefined || props[k] === '') && v !== null && v !== '') props[k] = v;
+  const extra = drop.notes.trim() && !keep.notes.includes(drop.notes.trim()) ? drop.notes.trim() : '';
+  await updateObject(keepId, { props, notes: extra ? (keep.notes.trim() ? `${keep.notes.trimEnd()}\n\n---\n\n${extra}` : extra) : keep.notes });
+  await d.prepare('UPDATE objects SET deleted_at = ? WHERE id = ?').bind(now(), dropId).run();
+  return true;
+}
+
+/**
+ * Fill in a book's cover and details (Cover, ISBN, Publisher, Year, Author: whichever of those
+ * properties its type has) from Open Library or Google Books. Only empty values are filled,
+ * except the cover when `force` is set. Returns what changed, or null when there was nothing
+ * to look up or nothing was found.
+ */
+export async function fillCover(id: string, force = false): Promise<{ cover: string | null; filled: string[] } | null> {
+  const o = await getObject(id);
+  if (!o) return null;
+  const props = await listProperties(o.type_id);
+  const prop = (name: string) => props.find((p) => p.name.toLowerCase() === name);
+  const cover = props.find((p) => p.name.toLowerCase() === 'cover' && p.kind === 'url');
+  if (!cover) return null;
+  const empty = (name: string) => { const p = prop(name); return p && (o.props[p.id] === null || o.props[p.id] === undefined || o.props[p.id] === ''); };
+  if (!force && !['cover', 'isbn', 'publisher', 'year', 'author'].some(empty)) return { cover: (o.props[cover.id] as string) ?? null, filled: [] };
+  const { findCover } = await import('./covers');
+  const who = identity(o, props);
+  const hit = await findCover({ isbn: who.isbn, title: o.title, author: who.author });
+  if (!hit) return null;
+  const next = { ...o.props };
+  const filled: string[] = [];
+  const set = (name: string, v: string | number | undefined, always = false) => {
+    const p = prop(name);
+    if (!p || v === undefined || v === '' || (!always && !empty(name))) return;
+    next[p.id] = p.kind === 'number' ? Number(v) : String(v);
+    filled.push(p.name);
+  };
+  set('cover', hit.url, force);
+  set('isbn', hit.isbn ?? who.isbn);
+  set('publisher', hit.publisher);
+  set('year', hit.year);
+  set('author', hit.author);
+  if (filled.length) await updateObject(id, { props: next });
+  return { cover: (next[cover.id] as string) ?? null, filled };
+}
+
+/** Objects of a type that have a Cover property and still miss one of the details enrichment fills. */
+export async function objectsToEnrich(typeId: string): Promise<{ id: string; title: string }[]> {
+  const props = await listProperties(typeId);
+  const ids = ['cover', 'isbn', 'publisher', 'year', 'author'].map((n) => props.find((p) => p.name.toLowerCase() === n)?.id).filter(Boolean) as string[];
+  if (!props.some((p) => p.name.toLowerCase() === 'cover' && p.kind === 'url')) return [];
+  const { results } = await (await database())
+    .prepare('SELECT id, title, props FROM objects WHERE type_id = ? AND deleted_at IS NULL ORDER BY created_at')
+    .bind(typeId)
+    .all<{ id: string; title: string; props: string }>();
+  return results
+    .filter((r) => { const v = parseProps(r.props); return ids.some((k) => v[k] === null || v[k] === undefined || v[k] === ''); })
+    .map(({ id, title }) => ({ id, title }));
 }
