@@ -9,7 +9,7 @@ import { choices, type PropertyKind } from '@/lib/object-logic';
 import { AlignLeft, Box, Calendar, Globe, Hash, Layers, Link2, List, Settings2, SquareCheck, type LucideIcon } from 'lucide-react';
 import { goalColor } from '@/lib/goals';
 import { addTask } from '../../actions';
-import { deleteObject, saveObject } from '../../objects/actions';
+import { deleteObject, fetchCoverAction, saveObject } from '../../objects/actions';
 import { ObjectPicker } from '../../objects/object-picker';
 import { MarkdownDrop } from '../../objects/markdown-drop';
 import { NotesField } from '../../objects/notes-field';
@@ -23,8 +23,8 @@ const bareSelect = 'h-7 w-full rounded-md border border-transparent bg-transpare
 const KIND_ICON: Record<PropertyKind, LucideIcon> = { text: AlignLeft, number: Hash, date: Calendar, checkbox: SquareCheck, select: List, url: Globe, object: Box };
 const h2 = 'mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground';
 
-export default async function ObjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; saved?: string }> }) {
-  const [{ id }, { error, saved }] = await Promise.all([params, searchParams]);
+export default async function ObjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; saved?: string; cover?: string }> }) {
+  const [{ id }, { error, saved, cover: coverMsg }] = await Promise.all([params, searchParams]);
   const o = await getObject(id);
   if (!o) notFound();
   const [types, props, out, back, all, tasks, wsList, goals, t] = await Promise.all([
@@ -35,6 +35,8 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
   const clientTypes = types.map(({ id, name, plural, icon }) => ({ id, name, plural, icon }));
   const goalMap = new Map(goals.map((g) => [g.id, g]));
   // Backlinks say which property links here: "Weekly standup (Meeting · People)".
+  const coverProp = props.find((p) => p.kind === 'url' && p.name.toLowerCase() === 'cover');
+  const coverUrl = coverProp && o.props[coverProp.id] ? String(o.props[coverProp.id]) : '';
   const propName = new Map((await listProperties()).map((p) => [p.id, p.name]));
 
   return (
@@ -42,6 +44,8 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
       <Link href={`/types/${type.id}`} className="text-sm text-muted-foreground hover:text-foreground">← {type.plural}</Link>
       <form action={saveObject} className="mt-4 space-y-4">
         <input type="hidden" name="id" value={o.id} />
+        <div className="flex items-start gap-5">
+          <div className="min-w-0 flex-1">
         <Link href={`/types/${type.id}`} className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium ${goalColor(type.color).soft} ${goalColor(type.color).text} dark:bg-muted dark:text-foreground`}>
           <span aria-hidden="true">{type.icon || '•'}</span><span data-testid="object-type">{type.name}</span>
         </Link>
@@ -51,6 +55,17 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
         </Link>
         <Input name="title" required defaultValue={o.title} aria-label={`${type.name} name`} maxLength={300}
           className="mt-1 h-auto border-0 bg-transparent px-0 text-4xl font-bold tracking-tight shadow-none focus-visible:ring-0 md:text-4xl dark:bg-transparent" />
+          </div>
+          {coverProp && (
+            <div className="flex shrink-0 flex-col items-center gap-1">
+              {coverUrl
+                ? <img src={coverUrl} alt={`Cover of ${o.title}`} referrerPolicy="no-referrer" className="h-36 w-24 rounded-md bg-muted object-cover shadow-sm" data-cover />
+                : <span aria-hidden="true" className="flex h-36 w-24 items-center justify-center rounded-md bg-muted text-3xl">{type.icon}</span>}
+              <button type="submit" form="cover-form" className="text-xs text-muted-foreground hover:text-foreground">{coverUrl ? 'Find another' : 'Find cover'}</button>
+            </div>
+          )}
+        </div>
+        {coverMsg && <p role="status" className="text-sm text-muted-foreground">{coverMsg === 'found' ? 'Cover found.' : 'No cover found on Open Library or Google Books.'}</p>}
         {error === 'title' && <p role="alert" className="text-sm text-destructive">It needs a name.</p>}
 
         {/* Properties as compact rows, like Capacities: a quiet label, then the value; fields only show a border on hover or focus. */}
@@ -94,6 +109,7 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
           {saved && <span role="status" className="text-sm text-muted-foreground">Saved.</span>}
         </div>
       </form>
+      {coverProp && <form id="cover-form" action={fetchCoverAction}><input type="hidden" name="id" value={o.id} /></form>}
 
       <div className="mt-4"><MarkdownDrop objectId={o.id} label={`Drop a markdown file to add it to the notes of this ${type.name.toLowerCase()}`} /></div>
 

@@ -3,7 +3,7 @@
  * things of those types, linked to each other and to tasks. Same D1 database as tasks.
  */
 import { DEFAULT_WORKSPACE, database, type Scope } from './db';
-import { choices, isKind, parseProps, type ObjectRef, type PropertyKind } from './object-logic';
+import { choices, isKind, parseProps, sameThing, type ObjectRef, type PropertyKind } from './object-logic';
 import { slug } from './goals';
 
 const now = () => new Date().toISOString();
@@ -307,4 +307,83 @@ export function cleanOptions(kind: PropertyKind, raw: string, typeIds: string[])
   if (kind === 'select') return choices(raw.replace(/,/g, '\n')).slice(0, 50).join('\n');
   if (kind === 'object') return typeIds.includes(raw) ? raw : '';
   return '';
+}
+
+// ---------------------------------------------------------------- duplicates and covers
+
+/** What makes an object recognisable as the same thing: title, and the Author and ISBN when the type has them. */
+export function identity(o: { title: string; notes: string; props: Record<string, unknown> }, props: ObjectProperty[]) {
+  const val = (name: string) => {
+    const p = props.find((x) => x.name.toLowerCase() === name);
+    const v = p ? o.props[p.id] : undefined;
+    return v === null || v === undefined ? '' : String(v);
+  };
+  const isbn = val('isbn') || (o.notes.match(/\bISBN[:\s]*([0-9Xx][0-9Xx -]{8,16}[0-9Xx])/)?.[1] ?? '');
+  return { title: o.title, author: val('author'), isbn };
+}
+
+/** An object of this type that is the same thing as the candidate, if there is one. */
+export async function findDuplicate(typeId: string, cand: { title: string; author?: string; isbn?: string }, except?: string): Promise<Obj | null> {
+  const [objects, props] = await Promise.all([listObjects(typeId), listProperties(typeId)]);
+  return objects.find((o) => o.id !== except && sameThing(cand, identity(o, props))) ?? null;
+}
+
+/** Groups of two or more objects that look like the same thing, oldest first in each group. */
+export async function duplicateGroups(typeId: string, scope: Scope = null): Promise<Obj[][]> {
+  const [objects, props] = await Promise.all([listObjects(typeId, scope), listProperties(typeId)]);
+  const list = [...objects].sort((a, b) => a.created_at.localeCompare(b.created_at)).slice(0, 3000);
+  const ids = list.map((o) => identity(o, props));
+  const seen = new Set<number>();
+  const groups: Obj[][] = [];
+  for (let i = 0; i < list.length; i++) {
+    if (seen.has(i)) continue;
+    const g = [list[i]];
+    for (let j = i + 1; j < list.length; j++) if (!seen.has(j) && sameThing(ids[i], ids[j])) { g.push(list[j]); seen.add(j); }
+    if (g.length > 1) groups.push(g);
+  }
+  return groups;
+}
+
+/**
+ * Fold one object into another: its links and tasks move over, empty properties are filled
+ * from it, its notes are added below, and it is deleted.
+ */
+export async function mergeObjects(keepId: string, dropId: string): Promise<boolean> {
+  const [keep, drop] = await Promise.all([getObject(keepId), getObject(dropId)]);
+  if (!keep || !drop || keep.id === drop.id || keep.type_id !== drop.type_id) return false;
+  const d = await database();
+  await d.batch([
+    d.prepare('UPDATE OR IGNORE object_links SET from_id = ?1 WHERE from_id = ?2 AND to_id <> ?1').bind(keepId, dropId),
+    d.prepare('UPDATE OR IGNORE object_links SET to_id = ?1 WHERE to_id = ?2 AND from_id <> ?1').bind(keepId, dropId),
+    d.prepare('DELETE FROM object_links WHERE from_id = ?1 OR to_id = ?1').bind(dropId),
+    d.prepare('UPDATE OR IGNORE task_objects SET object_id = ?1 WHERE object_id = ?2').bind(keepId, dropId),
+    d.prepare('DELETE FROM task_objects WHERE object_id = ?').bind(dropId),
+  ]);
+  const props = { ...keep.props };
+  for (const [k, v] of Object.entries(drop.props)) if ((props[k] === null || props[k] === undefined || props[k] === '') && v !== null && v !== '') props[k] = v;
+  const extra = drop.notes.trim() && !keep.notes.includes(drop.notes.trim()) ? drop.notes.trim() : '';
+  await updateObject(keepId, { props, notes: extra ? (keep.notes.trim() ? `${keep.notes.trimEnd()}\n\n---\n\n${extra}` : extra) : keep.notes });
+  await d.prepare('UPDATE objects SET deleted_at = ? WHERE id = ?').bind(now(), dropId).run();
+  return true;
+}
+
+/**
+ * Look up a cover for an object whose type has a "Cover" URL property, and fill it (and an empty
+ * ISBN) in. Returns the cover URL, or null when the type has no Cover property or nothing was found.
+ */
+export async function fillCover(id: string, force = false): Promise<string | null> {
+  const o = await getObject(id);
+  if (!o) return null;
+  const props = await listProperties(o.type_id);
+  const cover = props.find((p) => p.name.toLowerCase() === 'cover' && p.kind === 'url');
+  if (!cover || (!force && o.props[cover.id])) return (o.props[cover?.id ?? ''] as string) ?? null;
+  const { findCover } = await import('./covers');
+  const who = identity(o, props);
+  const hit = await findCover({ isbn: who.isbn, title: o.title, author: who.author });
+  if (!hit) return null;
+  const isbnProp = props.find((p) => p.name.toLowerCase() === 'isbn');
+  const next = { ...o.props, [cover.id]: hit.url };
+  if (isbnProp && !o.props[isbnProp.id] && hit.isbn) next[isbnProp.id] = hit.isbn;
+  await updateObject(id, { props: next });
+  return hit.url;
 }

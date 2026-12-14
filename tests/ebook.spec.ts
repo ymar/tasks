@@ -3,16 +3,18 @@ import { zipSync, strToU8 } from 'fflate';
 import { ebookToMarkdown, readEpub, readMobi } from '../src/lib/ebook';
 import { parseMarkdownImport } from '../src/lib/object-logic';
 
+/** A made-up ISBN per test run, so earlier runs' books don't count as duplicates. */
+const isbn13 = () => '979' + String(Math.floor(Math.random() * 1e10)).padStart(10, '0');
 const uid = () => 'e' + Math.random().toString(36).slice(2, 7).padEnd(5, '0');
 
-function epub(title: string, author: string) {
+function epub(title: string, author: string, isbn = '978-0-7352-1448-4') {
   return zipSync({
     mimetype: strToU8('application/epub+zip'),
     'META-INF/container.xml': strToU8('<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
     'OEBPS/content.opf': strToU8(`<?xml version="1.0"?><package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
       <dc:title>${title}</dc:title><dc:creator opf:role="aut" opf:file-as="x">${author}</dc:creator><dc:creator opf:role="ill">Some Illustrator</dc:creator>
       <dc:description>&lt;p&gt;A book about &lt;b&gt;range&lt;/b&gt;.&lt;/p&gt;&lt;p&gt;Second para.&lt;/p&gt;</dc:description>
-      <dc:publisher>Riverhead</dc:publisher><dc:date>2019-05-28</dc:date><dc:identifier opf:scheme="ISBN">978-0-7352-1448-4</dc:identifier>
+      <dc:publisher>Riverhead</dc:publisher><dc:date>2019-05-28</dc:date><dc:identifier opf:scheme="ISBN">${isbn}</dc:identifier>
       <dc:language>en</dc:language><dc:subject>Psychology</dc:subject></metadata></package>`),
     'OEBPS/ch1.xhtml': strToU8('<html><body>Chapter text that is never read.</body></html>'),
   });
@@ -74,12 +76,71 @@ test('drop an epub and a mobi on Books: two books with their authors', async ({ 
   const id = uid();
   await page.goto('/types/book');
   await page.getByLabel('Markdown file').setInputFiles([
-    { name: `range-${id}.epub`, mimeType: 'application/epub+zip', buffer: Buffer.from(epub(`Range ${id}`, 'Epstein, David')) },
+    { name: `range-${id}.epub`, mimeType: 'application/epub+zip', buffer: Buffer.from(epub(`Range ${id}`, 'Epstein, David', isbn13())) },
     { name: `tfs-${id}.mobi`, mimeType: 'application/x-mobipocket-ebook', buffer: Buffer.from(mobi(`Thinking ${id}`, 'Daniel Kahneman')) },
   ]);
-  await expect(page.getByRole('status')).toContainText('2 added.');
+  await expect(page.locator('[data-dropzone] [role=status]')).toContainText('2 added.');
   await expect(page.locator('tr', { hasText: `Range ${id}` })).toContainText('David Epstein');
   await expect(page.locator('tr', { hasText: `Thinking ${id}` })).toContainText('Daniel Kahneman');
   await page.getByRole('link', { name: `Range ${id}` }).click();
   await expect(page.locator('[data-notes-preview]')).toContainText('A book about range.');
+});
+
+test.describe('duplicates and covers', () => {
+  test('same thing: ISBN decides, else title (subtitle and "The" ignored) and author', async () => {
+    const { sameThing } = await import('../src/lib/object-logic');
+    expect(sameThing({ title: 'Range', isbn: '978-0-7352-1448-4' }, { title: 'Other', isbn: '9780735214484' })).toBe(true);
+    expect(sameThing({ title: 'Range', isbn: '9780735214484' }, { title: 'Range', isbn: '9780000000002' })).toBe(false);
+    expect(sameThing({ title: 'The Mom Test: How to talk to customers', author: 'Rob Fitzpatrick' }, { title: 'Mom Test', author: 'Fitzpatrick, Rob' })).toBe(true);
+    expect(sameThing({ title: 'Range', author: 'David Epstein' }, { title: 'Range', author: 'Someone Else' })).toBe(false);
+    expect(sameThing({ title: 'Range' }, { title: 'Range', author: 'David Epstein' })).toBe(true);
+  });
+  test('cover: Open Library by ISBN, then search, then Google Books', async () => {
+    const { findCover } = await import('../src/lib/covers');
+    const res = (status: number, body?: unknown) => new Response(body ? JSON.stringify(body) : null, { status });
+    const calls: string[] = [];
+    const byIsbn = await findCover({ isbn: '978-0-7352-1448-4', title: 'Range' }, async (u) => { calls.push(u); return res(200); });
+    expect(byIsbn?.url).toBe('https://covers.openlibrary.org/b/isbn/9780735214484-L.jpg');
+    const bySearch = await findCover({ isbn: '9780735214484', title: 'Range', author: 'David Epstein' }, async (u) =>
+      u.includes('/b/isbn/') ? res(404) : u.includes('search.json') ? res(200, { docs: [{ cover_i: 42, isbn: ['0735214484', '9780735214484'] }] }) : res(500));
+    expect(bySearch).toMatchObject({ url: 'https://covers.openlibrary.org/b/id/42-L.jpg', isbn: '9780735214484' });
+    const byGoogle = await findCover({ title: 'Range' }, async (u) =>
+      u.includes('googleapis') ? res(200, { items: [{ volumeInfo: { imageLinks: { thumbnail: 'http://books.google.com/x?id=1&edge=curl' } } }] }) : res(200, { docs: [] }));
+    expect(byGoogle?.url).toBe('https://books.google.com/x?id=1');
+    expect(await findCover({ title: 'Nothing' }, async () => { throw new Error('offline'); })).toBeNull();
+  });
+});
+
+test('importing the same book twice skips it; duplicates already there can be merged', async ({ page }) => {
+  page.on('pageerror', (e) => { throw e; });
+  const id = uid();
+  await page.goto('/types/book');
+  const isbn = isbn13();
+  const file = { name: `dup-${id}.epub`, mimeType: 'application/epub+zip', buffer: Buffer.from(epub(`Dup ${id}`, 'Jane Doe', isbn)) };
+  await page.getByLabel('Markdown file').setInputFiles([file, { ...file, name: `dup-${id}-copy.epub` }]);
+  await expect(page.locator('[data-dropzone] [role=status]')).toContainText(`1 added. 1 already there, skipped: dup-${id}-copy.epub.`);
+  await expect(page.locator('tr', { hasText: `Dup ${id}` })).toHaveCount(1);
+  // The ISBN went into its own property (migration 0010).
+  await page.getByRole('link', { name: `Dup ${id}` }).click();
+  await expect(page.getByLabel('ISBN', { exact: true })).toHaveValue(isbn);
+  await expect(page.getByRole('button', { name: 'Find cover' })).toBeVisible();
+
+  // Two made by hand with the same name show under Possible duplicates; merge them.
+  for (const n of [`Twin ${id}`, `The twin ${id}`]) {
+    await page.goto('/types/book');
+    // Retry: the click does nothing until the page has hydrated.
+    await expect(async () => {
+      await page.locator('main').getByRole('button', { name: 'New book' }).first().click();
+      await expect(page.getByLabel('Name of the new book')).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    await page.getByLabel('Name of the new book').fill(n);
+    await page.keyboard.press('Enter');
+    await expect(page.getByLabel('Book name')).toHaveValue(n);
+  }
+  await page.goto('/types/book');
+  const group = page.locator(`[data-dupe-group="Twin ${id}"]`);
+  await expect(group).toContainText(`The twin ${id}`);
+  await group.getByRole('button', { name: 'Merge into the first' }).click();
+  await expect(page.locator(`[data-dupe-group="Twin ${id}"]`)).toHaveCount(0);
+  await expect(page.locator('tr', { hasText: `win ${id}` })).toHaveCount(1);
 });

@@ -4,12 +4,13 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { DEFAULT_WORKSPACE, listWorkspaces } from '@/lib/db';
 import {
-  addProperty, cleanOptions, createObject, createType, findOrCreate, getObject, getType, listProperties, listTypes,
+  addProperty, cleanOptions, createObject, createType, fillCover, findDuplicate, findOrCreate, getObject, getType, listProperties, listTypes, mergeObjects,
   moveProperty, removeObject, removeProperty, removeType, setLinks, updateObject, updateProperty, updateType,
 } from '@/lib/objects';
 import { isKind, parseMarkdownImport, parseValue, takeObjectRefs } from '@/lib/object-logic';
 import { GOAL_COLORS } from '@/lib/goals';
 import { currentScope } from '@/lib/scope';
+import { coverLookupOn } from '@/lib/covers';
 
 const text = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
 const color = (v: string) => Math.max(0, Math.min(GOAL_COLORS.length - 1, Number(v) || 0));
@@ -182,12 +183,34 @@ async function fieldsToProps(typeId: string, fields: Record<string, string>): Pr
  * A markdown file dropped (or pasted) on a type's page: a new object, named from the file's
  * front matter or first heading, with the rest as its notes. Returns the new id.
  */
-export async function importMarkdown(typeId: string, filename: string, text: string): Promise<string | null> {
+export async function importMarkdown(typeId: string, filename: string, text: string): Promise<{ id: string; duplicate: boolean } | null> {
   if (!(await getType(typeId)) || !text.trim()) return null;
   const m = parseMarkdownImport(text.slice(0, 200_000), filename);
+  // Already there (same ISBN, or same title and author)? Skip it, and say which one it matched.
+  const isbn = m.fields.isbn ?? m.body.match(/\bISBN[:\s]*([0-9Xx][0-9Xx -]{8,16}[0-9Xx])/)?.[1];
+  const dup = await findDuplicate(typeId, { title: m.title, author: m.fields.author, isbn });
+  if (dup) return { id: dup.id, duplicate: true };
   const id = await createObject({ type_id: typeId, title: m.title, notes: m.body.slice(0, 200_000), props: await fieldsToProps(typeId, m.fields), workspace_id: await workspaceNow() });
+  if (coverLookupOn()) await fillCover(id).catch(() => null);
   revalidatePath('/', 'layout');
-  return id;
+  return { id, duplicate: false };
+}
+
+/** The "Find cover" button on an object: look again, even when it has one. */
+export async function fetchCoverAction(form: FormData) {
+  const id = text(form, 'id');
+  const url = coverLookupOn() ? await fillCover(id, true).catch(() => null) : null;
+  revalidatePath(`/o/${id}`);
+  redirect(`/o/${id}?cover=${url ? 'found' : 'none'}`);
+}
+
+/** Merge a duplicate into the one to keep (from the type's "Possible duplicates" list). */
+export async function mergeAction(form: FormData) {
+  const keep = text(form, 'keep');
+  const o = await getObject(keep);
+  await mergeObjects(keep, text(form, 'drop'));
+  revalidatePath('/', 'layout');
+  redirect(o ? `/types/${o.type_id}?merged=1#duplicates` : '/types');
 }
 
 /** A markdown file dropped on one object: added to the end of its notes; empty properties get filled. */

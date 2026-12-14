@@ -34,9 +34,17 @@ export function MarkdownDrop({ typeId, objectId, label }: { typeId?: string; obj
         return;
       }
       const ids: string[] = [];
-      for (const it of items) { const id = typeId ? await importMarkdown(typeId, it.name, it.text) : null; if (id) ids.push(id); }
-      if (ids.length === 1 && !skipped.current) router.push(`/o/${ids[0]}`);
-      else { note(`${ids.length} added.`); router.refresh(); }
+      const dups: string[] = [];
+      for (const it of items) {
+        const r = typeId ? await importMarkdown(typeId, it.name, it.text) : null;
+        if (r?.duplicate) dups.push(it.name || 'pasted text');
+        else if (r) ids.push(r.id);
+      }
+      if (ids.length === 1 && !dups.length && !skipped.current) router.push(`/o/${ids[0]}`);
+      else {
+        note(`${ids.length} added.${dups.length ? ` ${dups.length} already there, skipped: ${dups.slice(0, 5).join(', ')}${dups.length > 5 ? '…' : ''}.` : ''}`);
+        router.refresh();
+      }
     });
 
   const takeFiles = async (files: FileList | null) => {

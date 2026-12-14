@@ -138,3 +138,33 @@ export function parseMarkdownImport(text: string, filename = ''): MarkdownImport
   }
   return { title: title.slice(0, 300) || 'Untitled', fields, body: body.replace(/^\n+/, '').trimEnd(), titleFrom };
 }
+
+// ---------------------------------------------------------------- duplicates
+
+/** "The Mom Test: How to talk to customers" -> "mom test": what two copies of a title share. */
+export function titleKey(title: string): string {
+  return title.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .split(/\s[:(–—-]\s?|[:(]/)[0]
+    .replace(/^(the|a|an|de|het|een)\s+/, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+/** Last names only, sorted: "Epstein, David" and "David Epstein" match. */
+export function authorKey(author: string): string {
+  let a = author.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
+  // One "Last, First" name: put it in order before a list is split on commas.
+  const lf = a.match(/^\s*([^,&;]+),\s*([^,&;]+)$/);
+  if (lf && !/ and /.test(a)) a = `${lf[2]} ${lf[1]}`;
+  return a
+    .split(/,|&| and |;/).map((a) => a.trim()).filter(Boolean)
+    .map((a) => (a.includes(' ') ? a.split(/\s+/).pop()! : a)).sort().join('|');
+}
+export const isbnKey = (s: string) => s.replace(/[^0-9Xx]/g, '').toUpperCase();
+
+/** Same thing twice? ISBNs decide when both have one; otherwise the title, and the author when both have one. */
+export function sameThing(a: { title: string; author?: string; isbn?: string }, b: { title: string; author?: string; isbn?: string }): boolean {
+  const ia = isbnKey(a.isbn ?? '');
+  const ib = isbnKey(b.isbn ?? '');
+  if (ia && ib) return ia === ib;
+  if (!titleKey(a.title) || titleKey(a.title) !== titleKey(b.title)) return false;
+  return !a.author || !b.author || authorKey(a.author) === authorKey(b.author);
+}
