@@ -88,22 +88,46 @@ test('the Icebox parks a task out of the Inbox, and it can come back to the Inbo
   await expect(row(page, `Thaw ${id}`)).toBeVisible();
 });
 
-test('the Icebox scratchpad saves as you type, and [] lines become Icebox tasks', async ({ page }) => {
+test('the Icebox canvas saves as you type, and [] items become Icebox tasks', async ({ page }) => {
   const id = uid();
   await view(page, 'Icebox');
   const pad = page.getByRole('textbox', { name: 'Scratchpad' });
-  await pad.fill(`Idea ${id}: maybe a newsletter\n[] Someday ${id}\n- [ ] Soon ${id} today\nmore thoughts ${id}`);
+  await pad.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Delete');
+  // Slash command: a heading.
+  await page.keyboard.type('/head');
+  await expect(page.getByRole('listbox', { name: 'Insert block' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(`Ideas ${id}`);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(`Maybe a **newsletter** ${id}`);
+  await page.keyboard.press('Enter');
+  // "[] " starts a checklist item.
+  await page.keyboard.type(`[] Someday ${id}`);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(`Soon ${id} today`);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(`more thoughts ${id}`);
+  await expect(pad.locator('h1')).toHaveText(`Ideas ${id}`);
+  await expect(pad.locator('strong')).toHaveText('newsletter');
+  await expect(pad.locator('ul[data-type="taskList"] > li')).toHaveCount(2);
   await expect(page.locator('[data-scratch-status="saved"]')).toBeVisible();
-  // The note survives a reload.
+  // The note survives a reload, formatting included.
   await page.reload();
-  await expect(pad).toHaveValue(new RegExp(`\\[\\] Someday ${id}`));
+  await expect(pad.locator('h1')).toHaveText(`Ideas ${id}`);
+  await expect(pad.locator('ul[data-type="taskList"] > li')).toHaveCount(2);
   await page.getByRole('button', { name: 'Make 2 tasks' }).click();
-  await expect(row(page, `Someday ${id}`)).toBeVisible();
-  await expect(pad).toHaveValue(`Idea ${id}: maybe a newsletter\nmore thoughts ${id}`);
-  // A day in the line plans it instead of parking it.
+  const parked = page.getByRole('complementary', { name: 'Parked tasks' });
+  await expect(parked.locator('[data-task]', { hasText: `Someday ${id}` })).toBeVisible();
+  await expect(pad.locator('ul[data-type="taskList"] > li')).toHaveCount(0);
+  await expect(pad).toContainText(`more thoughts ${id}`);
+  // A day in the item plans it instead of parking it.
   await expect(row(page, `Soon ${id}`)).toHaveCount(0);
   await page.reload();
-  await expect(pad).toHaveValue(`Idea ${id}: maybe a newsletter\nmore thoughts ${id}`);
+  await expect(pad.locator('ul[data-type="taskList"] > li')).toHaveCount(0);
+  await expect(pad.locator('h1')).toHaveText(`Ideas ${id}`);
   await row(page, `Someday ${id}`).getByRole('link', { name: `Someday ${id}` }).click();
   await expect(page.locator('[data-iced-note]')).toBeVisible();
   await view(page, 'Inbox');

@@ -8,7 +8,7 @@ import { Intention } from './intention';
 import { WeekMenu } from './week-menu';
 import { AddField, CARD, CardDate, LIST, fmt } from './board';
 import TaskRow from '../task-row';
-import { carriedInto, dayHours, getWeek, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task } from '@/lib/db';
+import { carriedInto, cf, dayHours, getWeek, listGoals, listPriorities, listTasks, listWorkspaces, today, weekTasks, type Task } from '@/lib/db';
 import { Priorities } from '../priorities';
 import { currentScope } from '@/lib/scope';
 import { periodsOfDay } from '@/lib/period';
@@ -17,6 +17,8 @@ import { addDays, isIsoDay, shortDate } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
 import { goalColor } from '@/lib/goals';
 import { isoWeek, mondayOf, weekColumns, weekRange } from '@/lib/week';
+import { readCalendars } from '@/lib/calendar';
+import { CapacityBar, DayEvents, visibleEvents } from '../calendar-events';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,10 +30,14 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
   const monday = start && isIsoDay(start) ? mondayOf(start) : thisMonday;
   const scope = await currentScope();
   const prioritiesAll = await listPriorities(monday);
-  const [everything, week, hours, goalList, wsList, inbox, carried] = await Promise.all([
+  const [everything, week, hours, goalList, wsList, inbox, carried, calendar, env] = await Promise.all([
     weekTasks(monday), getWeek(monday), dayHours(), listGoals(true), listWorkspaces(), listTasks('inbox', scope),
     monday === thisMonday ? carriedInto(monday, scope) : Promise.resolve([] as Task[]),
+    readCalendars(monday, addDays(monday, 6)), cf(),
   ]);
+  const tz = env.TIMEZONE || 'UTC';
+  const busyOn = (day: string) => calendar.days.get(day)?.busy ?? 0;
+  const wsNames = scope ? undefined : new Map(wsList.map((w) => [w.id, w.name]));
   // The board shows the chosen workspace, but a day's hours are shared: capacity counts everything.
   const tasks = scope ? everything.filter((x) => x.workspace_id === scope) : everything;
   const goals = new Map(goalList.map((g) => [g.id, g]));
@@ -59,7 +65,9 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
   const open = tasks.filter((x) => !x.done_at).length;
   const weekdays = cols.filter((c) => c.weekday);
   const weekPlanned = minutes(everything.filter((x) => planned(x) >= monday && planned(x) <= addDays(monday, 4)));
-  const weekCap = hours * 60 * weekdays.length;
+  // Meetings come off the day's hours: capacity is what is left for tasks.
+  const weekBusy = weekdays.reduce((n, c) => n + Math.min(busyOn(c.from), hours * 60), 0);
+  const weekCap = hours * 60 * weekdays.length - weekBusy;
   const card = CARD;
   const list = LIST;
 
@@ -75,7 +83,7 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
           <span className="tabular-nums">
             {open} open · {tasks.length - open} done
             {weekPlanned > 0 && (
-              <>{' · '}<span className={weekPlanned > weekCap ? 'font-medium text-destructive' : ''} title={`Estimated time Monday to Friday, against ${formatMinutes(weekCap)}`}>{formatMinutes(weekPlanned)} of {formatMinutes(weekCap)}</span></>
+              <>{' · '}<span className={weekPlanned > weekCap ? 'font-medium text-destructive' : ''} title={`Estimated time Monday to Friday, against ${formatMinutes(weekCap)}${weekBusy ? ` (${formatMinutes(weekBusy)} of meetings taken off)` : ''}`}>{formatMinutes(weekPlanned)} of {formatMinutes(weekCap)}</span></>
             )}
           </span>
           {weekend && (
@@ -114,8 +122,11 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
           const left = rows.filter((x) => !x.done_at);
           const used = minutes(everything.filter((x) => planned(x) >= c.from && planned(x) <= c.to));
           const elsewhere = used - minutes(rows);
-          const cap = hours * 60;
+          const busy = c.weekday ? Math.min(busyOn(c.from), hours * 60) : 0;
+          const cap = hours * 60 - busy;
           const over = c.weekday && used > cap;
+          // The weekend card holds two days: an event on both shows once.
+          const dayEvents = [...new Map([c.from, c.to].flatMap((d) => visibleEvents(calendar.days.get(d), scope)).map((e) => [`${e.uid}|${e.start}`, e])).values()];
           const isToday = t >= c.from && t <= c.to;
           return (
             <DayCard key={c.key} to={c.from} label={c.label}
@@ -126,7 +137,7 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
                     {c.label}{isToday && <span className="sr-only"> (today)</span>}
                   </h2>
                   {c.weekday ? (
-                    <span className={`text-xs tabular-nums ${over ? 'font-medium text-destructive' : 'text-muted-foreground'}`} title={`Estimated time planned against the day's hours${elsewhere ? `, including ${formatMinutes(elsewhere)} in other workspaces` : ''}`}>
+                    <span className={`text-xs tabular-nums ${over ? 'font-medium text-destructive' : 'text-muted-foreground'}`} title={`Estimated time planned against the day's hours${busy ? ` minus ${formatMinutes(busy)} of meetings` : ''}${elsewhere ? `, including ${formatMinutes(elsewhere)} in other workspaces` : ''}`}>
                       {formatMinutes(used || 0).replace(/^0m$/, '0h')} / {formatMinutes(cap)}
                     </span>
                   ) : used ? <span className="text-xs tabular-nums text-muted-foreground">{formatMinutes(used)}</span> : null}
@@ -134,9 +145,8 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
                 <CardDate from={c.from} to={c.to} />
               </header>
               {/* The header's rule doubles as the day's capacity bar. */}
-              <div className="mb-1.5 h-px bg-border" aria-hidden="true">
-                {c.weekday && used > 0 && <div className={`h-0.5 -translate-y-px rounded-full ${over ? 'bg-destructive' : 'bg-foreground/50'}`} style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />}
-              </div>
+              {c.weekday ? <CapacityBar busy={busy} used={used} hours={hours * 60} over={over} /> : <div className="mb-1.5 h-px bg-border" aria-hidden="true" />}
+              <DayEvents events={dayEvents} busy={busy} tz={tz} workspaces={wsNames} />
               {elsewhere > 0 && <p className="text-[11px] text-muted-foreground">Includes {formatMinutes(elsewhere)} in other workspaces</p>}
               <ul data-list className={list}>{rows.map(row)}</ul>
               <div className="flex items-center gap-2">
@@ -199,9 +209,11 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
           </p>
         ) : <span />}
         <form action={saveDayHours} className="flex items-center gap-2">
+          {calendar.failed.length > 0 && <Link href="/settings" className="mr-2 text-destructive underline-offset-2 hover:underline">Calendar not reachable</Link>}
           <label htmlFor="day-hours">Hours per weekday</label>
           <Input id="day-hours" name="hours" type="number" min={1} max={24} step={0.5} defaultValue={hours} className="h-8 w-16" />
           <Button type="submit" variant="ghost" size="sm">Set</Button>
+          <Link href="/settings" className="underline-offset-2 hover:underline">Calendars</Link>
         </form>
       </div>
     </div>
