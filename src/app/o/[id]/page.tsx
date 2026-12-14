@@ -3,7 +3,6 @@ import { notFound } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
 import { listGoals, listWorkspaces, tasksOfObject, today } from '@/lib/db';
 import { allObjectRefs, backlinks, getObject, listProperties, listTypes, outgoing } from '@/lib/objects';
 import { choices, type PropertyKind } from '@/lib/object-logic';
@@ -12,6 +11,8 @@ import { goalColor } from '@/lib/goals';
 import { addTask } from '../../actions';
 import { deleteObject, saveObject } from '../../objects/actions';
 import { ObjectPicker } from '../../objects/object-picker';
+import { MarkdownDrop } from '../../objects/markdown-drop';
+import { NotesField } from '../../objects/notes-field';
 import TaskRow from '../../task-row';
 
 export const dynamic = 'force-dynamic';
@@ -87,16 +88,14 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
           </select>
         </div>
 
-        <div className="border-t border-border pt-4">
-          <Textarea id="o-notes" name="notes" defaultValue={o.notes} aria-label="Notes" aria-describedby="o-notes-hint" placeholder="Write anything…"
-            className="min-h-48 border-0 bg-transparent px-0 text-base shadow-none focus-visible:ring-0 md:text-base dark:bg-transparent" />
-          <p id="o-notes-hint" className="text-xs text-muted-foreground">Type <code className="rounded bg-muted px-1">/person/Julie/</code> to create or link an object; it shows up under Related.</p>
-        </div>
+        <NotesField key={o.updated_at} initial={o.notes} hint={<>Type <code className="rounded bg-muted px-1">/person/Julie/</code> to create or link an object; it shows up under Related.</>} />
         <div className="flex items-center gap-3">
           <Button type="submit">Save</Button>
           {saved && <span role="status" className="text-sm text-muted-foreground">Saved.</span>}
         </div>
       </form>
+
+      <div className="mt-4"><MarkdownDrop objectId={o.id} label={`Drop a markdown file to add it to the notes of this ${type.name.toLowerCase()}`} /></div>
 
       <section aria-labelledby="o-tasks-h" className="mt-10">
         <h2 id="o-tasks-h" className={h2}>Tasks</h2>

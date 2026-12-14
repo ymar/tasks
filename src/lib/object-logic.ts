@@ -87,3 +87,54 @@ export function parseProps(json: string): Record<string, unknown> {
     return {};
   }
 }
+
+export interface MarkdownImport {
+  title: string;
+  /** Front matter and "Author: …" style lines, lower-cased keys. */
+  fields: Record<string, string>;
+  body: string;
+  /** Where the title came from: front matter, the first heading, the file name, or nowhere. */
+  titleFrom: 'fields' | 'heading' | 'file' | 'none';
+}
+
+/**
+ * Read a dropped markdown file (a Kindle, Readwise or Obsidian export, or plain notes): the title
+ * from front matter, else the first "# heading", else the file name; fields from front matter and
+ * from "- Author: [[Name]]" lines in the metadata. The body keeps everything but the front matter
+ * and the heading used as title.
+ */
+export function parseMarkdownImport(text: string, filename = ''): MarkdownImport {
+  let body = text.replace(/\r\n?/g, '\n').replace(/^﻿/, '');
+  const fields: Record<string, string> = {};
+  const clean = (v: string) => v.trim().replace(/^["']|["']$/g, '').replace(/\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, '$1').trim();
+  const fm = body.match(/^---\n([\s\S]*?)\n---\n?/);
+  if (fm) {
+    for (const line of fm[1].split('\n')) {
+      const m = line.match(/^([A-Za-z][\w -]*):\s*(.*)$/);
+      if (m && m[2].trim()) fields[m[1].trim().toLowerCase()] = clean(m[2]);
+    }
+    body = body.slice(fm[0].length);
+  }
+  // "- Author: [[Ann Patchett]]" or "**Author**: …" lines near the top (Readwise and Kindle exports).
+  for (const line of body.split('\n').slice(0, 40)) {
+    const m = line.match(/^\s*(?:[-*]\s*)?\**([A-Za-z][\w ]{1,30}?)\**:\s*(.+)$/);
+    if (m && !/^https?$/i.test(m[1])) {
+      const k = m[1].trim().toLowerCase();
+      if (!(k in fields) && ['author', 'authors', 'full title', 'title', 'category', 'url', 'source'].includes(k)) fields[k] = clean(m[2]);
+    }
+  }
+  if (fields.authors && !fields.author) fields.author = fields.authors;
+  let title = fields.title || fields['full title'] || '';
+  let titleFrom: MarkdownImport['titleFrom'] = title ? 'fields' : 'none';
+  // The first "# heading" is the title, unless front matter named one; then it goes only if it repeats it.
+  const h = body.match(/^#\s+(.+)$/m);
+  if (h && (!title || clean(h[1]).toLowerCase() === title.toLowerCase())) {
+    if (!title) { title = clean(h[1]); titleFrom = 'heading'; }
+    body = body.replace(h[0], '');
+  }
+  if (!title) {
+    title = filename.replace(/\.(md|markdown|txt)$/i, '').replace(/[_-]+/g, ' ').trim();
+    if (title) titleFrom = 'file';
+  }
+  return { title: title.slice(0, 300) || 'Untitled', fields, body: body.replace(/^\n+/, '').trimEnd(), titleFrom };
+}

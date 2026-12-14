@@ -6,6 +6,7 @@ import { showValue } from '@/lib/object-logic';
 import { currentScope } from '@/lib/scope';
 import { goalColor } from '@/lib/goals';
 import { NewObjectButton } from '../../objects/new-object';
+import { MarkdownDrop } from '../../objects/markdown-drop';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,12 +37,14 @@ export default async function TypePage({ params }: { params: Promise<{ id: strin
         </div>
       </div>
 
+      <div className="mt-6"><MarkdownDrop typeId={t.id} label={`Drop markdown files here to add ${t.plural.toLowerCase()}: title from the first heading, the rest as notes`} /></div>
+
       {objects.length === 0 ? (
-        <p className="mt-6 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">
+        <p className="mt-3 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">
           No {t.plural.toLowerCase()} yet. Press <kbd className="rounded border border-border px-1 text-[11px]">Ctrl ⇧ N</kbd>, or type <code className="rounded bg-muted px-1">/{t.name.toLowerCase()}/Name/</code> in a task.
         </p>
       ) : (
-        <div className="mt-6 overflow-x-auto rounded-xl border border-border bg-card">
+        <div className="mt-3 overflow-x-auto rounded-xl border border-border bg-card">
           <table className="w-full text-sm" aria-label={t.plural}>
             <thead>
               <tr className="border-b border-border text-left text-xs text-muted-foreground">
