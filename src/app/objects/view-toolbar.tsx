@@ -23,8 +23,14 @@ export function ViewToolbar({ typeId, view, props, shown, total }: { typeId: str
   const fields = [...BUILTIN.map((b) => ({ ...b, choices: [], targets: [] })), ...props];
   const field = (id: string) => fields.find((f) => f.id === id);
 
+  // The latest view, including changes whose URL update hasn't come back yet (the search box
+  // waits 300 ms), so a quick sort click and a pending search don't undo each other.
+  const latest = useRef(view);
+  const seen = useRef(view);
+  if (seen.current !== view) { seen.current = view; latest.current = view; }
   const go = (next: Partial<View>) => {
-    const v = { ...view, ...next };
+    const v = { ...latest.current, ...next };
+    latest.current = v;
     const q = viewQuery(v);
     // An empty query would bring back the saved view, so the default view is written out.
     router.replace(`${path}?${q || 'sort=updated'}`, { scroll: false });

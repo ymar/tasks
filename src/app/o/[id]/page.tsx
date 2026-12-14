@@ -12,6 +12,7 @@ import { addTask } from '../../actions';
 import { deleteObject, fetchCoverAction, saveObject } from '../../objects/actions';
 import { ObjectPicker } from '../../objects/object-picker';
 import { MarkdownDrop } from '../../objects/markdown-drop';
+import { SaveShortcut } from '../../objects/save-shortcut';
 import { NotesField } from '../../objects/notes-field';
 import TaskRow from '../../task-row';
 
@@ -42,7 +43,7 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
   return (
     <>
       <Link href={`/types/${type.id}`} className="text-sm text-muted-foreground hover:text-foreground">← {type.plural}</Link>
-      <form action={saveObject} className="mt-4 space-y-4">
+      <form id="object-form" action={saveObject} className="mt-4 space-y-4">
         <input type="hidden" name="id" value={o.id} />
         <div className="flex items-start gap-5">
           <div className="min-w-0 flex-1">
@@ -104,10 +105,13 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
         </div>
 
         <NotesField key={o.updated_at} initial={o.notes} hint={<>Type <code className="rounded bg-muted px-1">/person/Julie/</code> to create or link an object; it shows up under Related.</>} />
-        <div className="flex items-center gap-3">
+        {/* Stays at the bottom of the screen while the form scrolls by: long notes put it far down. */}
+        <div data-save-bar className="sticky bottom-0 z-10 -mx-2 flex items-center gap-3 border-t border-border bg-background/95 px-2 py-2.5 backdrop-blur">
           <Button type="submit">Save</Button>
+          <kbd className="hidden rounded border border-border px-1 text-[11px] text-muted-foreground sm:inline">Ctrl S</kbd>
           {saved && <span role="status" className="text-sm text-muted-foreground">Saved.</span>}
         </div>
+        <SaveShortcut form="object-form" />
       </form>
       {coverProp && <form id="cover-form" action={fetchCoverAction}><input type="hidden" name="id" value={o.id} /></form>}
 

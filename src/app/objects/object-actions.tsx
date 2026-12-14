@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, useContext, useState, useTransition, type ReactNode } from 'react';
+import { createContext, useContext, useRef, useState, useTransition, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { MoreHorizontal, Pencil, SquarePen, Trash2 } from 'lucide-react';
@@ -93,33 +94,54 @@ export function ObjectMenu({ id, title, className = '' }: { id: string; title: s
     router.refresh();
   });
 
-  if (mode === 'rename') return (
-    <form onSubmit={(e) => { e.preventDefault(); rename(); }} className={`flex items-center gap-1 ${className}`}>
-      <input autoFocus value={name} onChange={(e) => setName(e.target.value)} aria-label={`New name for ${title}`} maxLength={300}
-        onKeyDown={(e) => { if (e.key === 'Escape') { setName(title); setMode('menu'); } }}
-        className="h-7 w-48 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50" />
-      <button type="submit" disabled={pending} className="h-7 rounded-md bg-primary px-2 text-xs font-medium text-primary-foreground">Save</button>
-      <button type="button" onClick={() => { setName(title); setMode('menu'); }} className="h-7 rounded-md border border-input px-2 text-xs">Cancel</button>
-    </form>
+  // Rename and the delete confirm float over the page, lined up with the ⋯ button, so a narrow
+  // column or a scrolling table can't cut them off.
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  const open = (m: 'rename' | 'delete') => {
+    const r = anchor.current?.getBoundingClientRect();
+    if (r) setPos({ top: r.top + r.height / 2, right: Math.max(8, window.innerWidth - r.right) });
+    setMode(m);
+  };
+  const close = () => { setName(title); setMode('menu'); };
+  const floating = mode !== 'menu' && pos && createPortal(
+    <div role="dialog" aria-label={mode === 'rename' ? `Rename ${title}` : `Delete ${title}`}
+      style={{ position: 'fixed', top: pos.top, right: pos.right, transform: 'translateY(-50%)' }}
+      onKeyDown={(e) => { if (e.key === 'Escape') close(); }}
+      className="z-50 flex max-w-[calc(100vw-16px)] items-center gap-1 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
+      {mode === 'rename' ? (
+        <form onSubmit={(e) => { e.preventDefault(); rename(); }} className="flex min-w-0 items-center gap-1">
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} aria-label={`New name for ${title}`} maxLength={300}
+            className="h-7 w-56 min-w-0 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50" />
+          <button type="submit" disabled={pending} className="h-7 shrink-0 rounded-md bg-primary px-2 text-xs font-medium text-primary-foreground">Save</button>
+          <button type="button" onClick={close} className="h-7 shrink-0 rounded-md border border-input px-2 text-xs">Cancel</button>
+        </form>
+      ) : (
+        <>
+          <span className="px-1.5 text-xs text-muted-foreground">Delete?</span>
+          <button type="button" autoFocus disabled={pending} onClick={remove} aria-label={`Confirm delete ${title}`}
+            className="h-7 shrink-0 rounded-md bg-destructive px-2 text-xs font-medium text-white disabled:opacity-60">{pending ? 'Deleting…' : 'Delete'}</button>
+          <button type="button" onClick={close} className="h-7 shrink-0 rounded-md border border-input px-2 text-xs">Cancel</button>
+        </>
+      )}
+    </div>,
+    document.body,
   );
-  if (mode === 'delete') return (
-    <span className={`flex items-center gap-1 ${className}`}>
-      <button type="button" autoFocus disabled={pending} onClick={remove} aria-label={`Confirm delete ${title}`}
-        className="h-7 rounded-md bg-destructive px-2 text-xs font-medium text-white disabled:opacity-60">{pending ? 'Deleting…' : 'Delete'}</button>
-      <button type="button" onClick={() => setMode('menu')} className="h-7 rounded-md border border-input px-2 text-xs">Cancel</button>
-    </span>
-  );
+
   return (
+    <span ref={anchor} className={`inline-flex ${className}`}>
+    {floating}
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions: ${title}`} className={className} />}>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Actions: ${title}`} />}>
         <MoreHorizontal />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-40">
         <DropdownMenuItem render={<Link href={`/o/${id}`} />}><SquarePen /> Edit</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => setMode('rename')}><Pencil /> Rename</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => open('rename')}><Pencil /> Rename</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onClick={() => setMode('delete')}><Trash2 /> Delete…</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" onClick={() => open('delete')}><Trash2 /> Delete…</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+    </span>
   );
 }
