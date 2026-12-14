@@ -15,6 +15,7 @@ const PAGES: [string, string][] = [
   ['Week', '/week'],
   ['Next 7 days', '/?view=week'],
   ['Inbox', '/?view=inbox'],
+  ['Icebox', '/?view=icebox'],
   ['Scheduled', '/?view=scheduled'],
   ['Done', '/?view=done'],
   ['Goals', '/goals'],

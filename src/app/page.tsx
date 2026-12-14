@@ -13,11 +13,12 @@ import { AddField, CARD, CardDate, LIST, fmt } from './week/board';
 
 export const dynamic = 'force-dynamic';
 
-const NAMES: Record<View, string> = { today: 'Today', week: 'Next 7 days', inbox: 'Inbox', scheduled: 'Scheduled', done: 'Done' };
+const NAMES: Record<View, string> = { today: 'Today', week: 'Next 7 days', inbox: 'Inbox', icebox: 'Icebox', scheduled: 'Scheduled', done: 'Done' };
 const EMPTY: Record<View, string> = {
   today: 'Nothing for today. Enjoy it, or pull something from the Inbox.',
   week: 'The next seven days are clear.',
   inbox: 'Inbox zero. Tasks without a date land here.',
+  icebox: 'The Icebox is empty. Park someday tasks here to keep the Inbox clear.',
   scheduled: 'Nothing scheduled for later.',
   done: 'Nothing done yet.',
 };
@@ -72,8 +73,12 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ v
       {wrapped !== undefined && view === 'today' && (
         <p role="status" className="mt-3 text-sm text-muted-foreground">Day wrapped up. {Number(wrapped) === 1 ? '1 task moved' : `${Number(wrapped) || 0} tasks moved`} to the next weekday.</p>
       )}
+      {view === 'icebox' && (
+        <p className="mt-2 text-sm text-muted-foreground">Someday tasks you aren&apos;t committing to. They stay out of the Inbox until you give them a day or send them back.</p>
+      )}
       {!board && <form action={addTask} className="mt-6 flex gap-2">
-        <Input name="title" required autoFocus autoComplete="off" aria-label="New task" placeholder="New task… try “Call Julie !! friday 2pm 30m”" className="h-9 min-w-0 flex-1" />
+        {view === 'icebox' && <input type="hidden" name="icebox" value="1" />}
+        <Input name="title" required autoFocus autoComplete="off" aria-label="New task" placeholder={view === 'icebox' ? 'Park a someday task…' : 'New task… try “Call Julie !! friday 2pm 30m”'} className="h-9 min-w-0 flex-1" />
         <Button type="submit" size="lg">Add</Button>
       </form>}
 

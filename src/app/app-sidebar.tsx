@@ -3,7 +3,7 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Inbox, LayoutGrid, Plus, Search, Shapes, Sun, Target } from 'lucide-react';
+import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Inbox, LayoutGrid, Plus, Search, Shapes, Snowflake, Sun, Target } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarGroupAction, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
@@ -16,6 +16,7 @@ const ITEMS = [
   { view: 'today', label: 'Today', icon: Sun },
   { view: 'week', label: 'Next 7 days', icon: CalendarRange },
   { view: 'inbox', label: 'Inbox', icon: Inbox },
+  { view: 'icebox', label: 'Icebox', icon: Snowflake },
   { view: 'scheduled', label: 'Scheduled', icon: CalendarDays },
   { view: 'done', label: 'Done', icon: Check },
 ] as const;
@@ -28,7 +29,7 @@ const PLAN = [
   { href: '/search', label: 'Search', icon: Search },
 ] as const;
 
-type Counts = { today: number; inbox: number };
+type Counts = { today: number; inbox: number; icebox: number };
 export type SidebarGoal = { id: string; name: string; color: number; top?: boolean };
 export type SidebarType = { id: string; name: string; plural: string; icon: string; count: number };
 
@@ -87,7 +88,7 @@ function NavItems({ counts }: { counts: Counts }) {
             <nav aria-label="Views"><SidebarMenu>
               {ITEMS.map(({ view: k, label, icon: Icon }) => {
                 const active = path === '/' && view === k;
-                const n = k === 'today' || k === 'inbox' ? counts[k] : 0;
+                const n = k === 'today' || k === 'inbox' || k === 'icebox' ? counts[k] : 0;
                 return (
                   <SidebarMenuItem key={k}>
                     <SidebarMenuButton isActive={active} render={<Link href={`/?view=${k}`} aria-current={active ? 'page' : undefined} />}>
