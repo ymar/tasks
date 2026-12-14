@@ -520,6 +520,21 @@ export async function setDayHours(n: number): Promise<void> {
     .run();
 }
 
+// ---------------------------------------------------------------- icebox scratchpad
+
+/** The Icebox's free-text note: one per workspace, plus one for "All workspaces". */
+const scratchKey = (scope: Scope) => `icebox_note:${scope ?? 'all'}`;
+export async function getScratchpad(scope: Scope): Promise<string> {
+  const r = await (await database()).prepare('SELECT value FROM settings WHERE key = ?').bind(scratchKey(scope)).first<{ value: string }>();
+  return r?.value ?? '';
+}
+export async function saveScratchpad(scope: Scope, text: string): Promise<void> {
+  await (await database())
+    .prepare('INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2')
+    .bind(scratchKey(scope), text)
+    .run();
+}
+
 /** Per goal: open tasks, and when something under it was last finished. */
 export async function goalCounts(): Promise<Map<string, { open: number; last_done: string | null }>> {
   const { results } = await (await database())
