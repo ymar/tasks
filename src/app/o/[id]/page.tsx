@@ -7,7 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { listGoals, listWorkspaces, tasksOfObject, today } from '@/lib/db';
 import { allObjectRefs, backlinks, getObject, listProperties, listTypes, outgoing } from '@/lib/objects';
 import { choices, type PropertyKind } from '@/lib/object-logic';
-import { AlignLeft, Box, Calendar, Globe, Hash, Layers, Link2, List, SquareCheck, type LucideIcon } from 'lucide-react';
+import { AlignLeft, Box, Calendar, Globe, Hash, Layers, Link2, List, Settings2, SquareCheck, type LucideIcon } from 'lucide-react';
 import { goalColor } from '@/lib/goals';
 import { addTask } from '../../actions';
 import { deleteObject, saveObject } from '../../objects/actions';
@@ -43,6 +43,10 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
         <input type="hidden" name="id" value={o.id} />
         <Link href={`/types/${type.id}`} className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium ${goalColor(type.color).soft} ${goalColor(type.color).text} dark:bg-muted dark:text-foreground`}>
           <span aria-hidden="true">{type.icon || '•'}</span><span data-testid="object-type">{type.name}</span>
+        </Link>
+        <Link href={`/types/${type.id}/settings#properties`} title={`Edit the properties of every ${type.name.toLowerCase()}`}
+          className="ml-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+          <Settings2 aria-hidden="true" className="h-3.5 w-3.5" />Edit properties
         </Link>
         <Input name="title" required defaultValue={o.title} aria-label={`${type.name} name`} maxLength={300}
           className="mt-1 h-auto border-0 bg-transparent px-0 text-4xl font-bold tracking-tight shadow-none focus-visible:ring-0 md:text-4xl dark:bg-transparent" />

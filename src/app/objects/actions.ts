@@ -102,7 +102,7 @@ export async function addType(form: FormData) {
   if (await findTypeByName(name)) return redirect('/types?error=taken');
   const id = await createType({ name, plural: text(form, 'plural').slice(0, 60), icon: text(form, 'icon').slice(0, 8), color: color(text(form, 'color')) });
   revalidatePath('/', 'layout');
-  redirect(`/types/${id}?new=1`);
+  redirect(`/types/${id}/settings?new=1`);
 }
 async function findTypeByName(name: string) {
   const l = name.toLowerCase();
@@ -115,15 +115,15 @@ export async function editType(form: FormData) {
   if (!t) return redirect('/types');
   const name = text(form, 'name').slice(0, 60) || t.name;
   const clash = await findTypeByName(name);
-  if (clash && clash.id !== id) return redirect(`/types/${id}?error=taken`);
+  if (clash && clash.id !== id) return redirect(`/types/${id}/settings?error=taken`);
   await updateType(id, { name, plural: text(form, 'plural').slice(0, 60) || `${name}s`, icon: text(form, 'icon').slice(0, 8), color: color(text(form, 'color')) });
   revalidatePath('/', 'layout');
-  redirect(`/types/${id}`);
+  redirect(`/types/${id}/settings?saved=1`);
 }
 
 export async function deleteType(form: FormData) {
   const id = text(form, 'id');
-  if (!(await removeType(id))) return redirect(`/types/${id}?error=notempty`);
+  if (!(await removeType(id))) return redirect(`/types/${id}/settings?error=notempty`);
   revalidatePath('/', 'layout');
   redirect('/types');
 }
@@ -132,33 +132,33 @@ export async function addPropertyAction(form: FormData) {
   const typeId = text(form, 'type_id');
   const kind = text(form, 'kind');
   const name = text(form, 'name').slice(0, 60);
-  if (!name || !isKind(kind) || !(await getType(typeId))) return redirect(`/types/${typeId}?error=property`);
+  if (!name || !isKind(kind) || !(await getType(typeId))) return redirect(`/types/${typeId}/settings?error=property#properties`);
   const typeIds = (await listTypes()).map((t) => t.id);
   await addProperty(typeId, { name, kind, options: cleanOptions(kind, text(form, kind === 'object' ? 'target' : 'options'), typeIds) });
   revalidatePath('/', 'layout');
-  redirect(`/types/${typeId}#properties`);
+  redirect(`/types/${typeId}/settings#properties`);
 }
 
 export async function editPropertyAction(form: FormData) {
   const typeId = text(form, 'type_id');
   const p = (await listProperties(typeId)).find((x) => x.id === text(form, 'id'));
-  if (!p) return redirect(`/types/${typeId}`);
+  if (!p) return redirect(`/types/${typeId}/settings`);
   const typeIds = (await listTypes()).map((t) => t.id);
   await updateProperty(p.id, { name: text(form, 'name').slice(0, 60) || p.name, options: cleanOptions(p.kind, text(form, p.kind === 'object' ? 'target' : 'options'), typeIds) });
   revalidatePath('/', 'layout');
-  redirect(`/types/${typeId}#properties`);
+  redirect(`/types/${typeId}/settings#properties`);
 }
 
 export async function removePropertyAction(form: FormData) {
   const typeId = text(form, 'type_id');
   await removeProperty(text(form, 'id'));
   revalidatePath('/', 'layout');
-  redirect(`/types/${typeId}#properties`);
+  redirect(`/types/${typeId}/settings#properties`);
 }
 
 export async function movePropertyAction(form: FormData) {
   const typeId = text(form, 'type_id');
   await moveProperty(text(form, 'id'), text(form, 'dir') === 'up' ? -1 : 1);
   revalidatePath('/', 'layout');
-  redirect(`/types/${typeId}#properties`);
+  redirect(`/types/${typeId}/settings#properties`);
 }

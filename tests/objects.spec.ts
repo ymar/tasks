@@ -91,7 +91,8 @@ test('custom type: add a type and a property, create from the sidebar, see it in
   await page.getByLabel('Name', { exact: true }).fill(name);
   await page.getByLabel('Plural').fill(`${name}s`);
   await page.getByRole('button', { name: 'Add type' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(`${name}s`);
+  // A new type opens on its settings page, to set up its properties first.
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(`${name} settings`);
 
   await page.getByLabel('New property').fill('Seen');
   await page.getByLabel('Kind').selectOption('Choice');
@@ -113,8 +114,13 @@ test('custom type: add a type and a property, create from the sidebar, see it in
 
   await page.getByRole('link', { name: `← ${name}s` }).click();
   await expect(page.locator('tr', { hasText: `Arrival ${id}` })).toContainText('Want to');
+  // Properties live on the type's settings page, reachable from the type and from each object.
+  await expect(page.locator('[data-property]')).toHaveCount(0);
+  await page.getByRole('link', { name: `${name} settings` }).click();
+  await expect(page.locator('[data-property="Seen"]')).toBeVisible();
   // A type with objects can't be deleted.
   await expect(page.getByRole('button', { name: 'Delete type' })).toBeDisabled();
+
 });
 
 test('a new type straight from Ctrl+Shift+N, and the sidebar links to New type', async ({ page }) => {
