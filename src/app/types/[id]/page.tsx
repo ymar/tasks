@@ -19,6 +19,12 @@ export const dynamic = 'force-dynamic';
 
 type SP = Record<string, string | string[] | undefined>;
 
+/** "Jaco van Staden" → "JS": first and last word, letters only. */
+const initials = (name: string) => {
+  const w = name.split(/\s+/).map((x) => x.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
+  return ((w[0]?.[0] ?? '') + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase();
+};
+
 export default async function TypePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<SP> }) {
   const { id } = await params;
   const sp = await searchParams;
@@ -89,10 +95,17 @@ export default async function TypePage({ params, searchParams }: { params: Promi
             <ul aria-label={t.plural} data-layout="gallery" className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
               {shown.map((o) => (
                 <li key={o.id} data-object={o.id} className="group relative overflow-hidden rounded-xl border border-border bg-card">
-                  <SelectBox id={o.id} title={o.title} className="absolute top-2 left-2 z-[1]" />
-                  <ObjectMenu id={o.id} title={o.title} className="absolute top-1.5 right-1.5 z-[1] bg-background/80" />
+                  {/* Checkbox and menu sit on the picture or avatar band, never on the name; on a big screen they show on hover. */}
+                  <SelectBox id={o.id} title={o.title} reveal className="absolute top-2 left-2 z-[1]" />
+                  <ObjectMenu id={o.id} title={o.title} className="absolute top-1.5 right-1.5 z-[1] rounded-md bg-background/80 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100" />
                   <Link href={`/o/${o.id}`} className="block hover:bg-muted/40">
-                    {cover ? thumb(o, 'aspect-[2/3] w-full text-3xl') : null}
+                    {cover ? thumb(o, 'aspect-[2/3] w-full text-3xl') : (
+                      <div aria-hidden="true" data-avatar className={`flex h-24 items-center justify-center ${goalColor(t.color).soft} dark:bg-muted/60`}>
+                        <span className={`flex h-14 w-14 items-center justify-center rounded-full bg-background/70 text-lg font-semibold tracking-wide ${goalColor(t.color).text} dark:text-foreground`}>
+                          {initials(o.title) || t.icon}
+                        </span>
+                      </div>
+                    )}
                     <div className="space-y-0.5 p-2.5">
                       <p className="line-clamp-2 text-sm font-medium">{o.title}</p>
                       {summary(o).map((p) => <p key={p.id} className="truncate text-xs text-muted-foreground">{p.kind === 'object' ? (links.get(o.id)?.get(p.id) ?? []).map((x) => x.title).join(', ') : showValue(p.kind, o.props[p.id])}</p>)}

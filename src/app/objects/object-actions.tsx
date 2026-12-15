@@ -58,12 +58,15 @@ export function Selection({ ids, plural, children }: { ids: string[]; plural: st
 }
 
 /** The checkbox on one row or card. */
-export function SelectBox({ id, title, className = '' }: { id: string; title: string; className?: string }) {
+/** `reveal`: hidden until hover or focus on a big screen, and shown on every card once anything is picked. */
+export function SelectBox({ id, title, className = '', reveal = false }: { id: string; title: string; className?: string; reveal?: boolean }) {
   const s = useContext(SelCtx);
   if (!s) return null;
+  const on = s.picked.has(id);
+  const hide = reveal && !on && s.picked.size === 0 ? 'sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 sm:group-focus-within:opacity-100' : '';
   return (
-    <input type="checkbox" aria-label={`Select ${title}`} checked={s.picked.has(id)} onChange={() => s.toggle(id)}
-      className={`h-4 w-4 shrink-0 cursor-pointer accent-primary ${className}`} />
+    <input type="checkbox" aria-label={`Select ${title}`} checked={on} onChange={() => s.toggle(id)}
+      className={`h-4 w-4 shrink-0 cursor-pointer accent-primary transition-opacity ${hide} ${className}`} />
   );
 }
 
