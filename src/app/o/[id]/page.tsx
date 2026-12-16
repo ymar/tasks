@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { listGoals, listWorkspaces, tasksOfObject, today } from '@/lib/db';
 import { allObjectRefs, backlinks, getObject, listProperties, listTypes, outgoing } from '@/lib/objects';
-import { choices, type PropertyKind } from '@/lib/object-logic';
+import { choices, isBookCover, isPicture, type PropertyKind } from '@/lib/object-logic';
 import { AlignLeft, Box, Calendar, Globe, Hash, Layers, Link2, List, Settings2, SquareCheck, type LucideIcon } from 'lucide-react';
 import { goalColor } from '@/lib/goals';
 import { addTask } from '../../actions';
@@ -36,7 +36,8 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
   const clientTypes = types.map(({ id, name, plural, icon }) => ({ id, name, plural, icon }));
   const goalMap = new Map(goals.map((g) => [g.id, g]));
   // Backlinks say which property links here: "Weekly standup (Meeting · People)".
-  const coverProp = props.find((p) => p.kind === 'url' && p.name.toLowerCase() === 'cover');
+  const coverProp = props.find(isPicture);
+  const canLookUp = !!coverProp && isBookCover(coverProp);
   const coverUrl = coverProp && o.props[coverProp.id] ? String(o.props[coverProp.id]) : '';
   const propName = new Map((await listProperties()).map((p) => [p.id, p.name]));
 
@@ -60,9 +61,9 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
           {coverProp && (
             <div className="flex shrink-0 flex-col items-center gap-1">
               {coverUrl
-                ? <img src={coverUrl} alt={`Cover of ${o.title}`} referrerPolicy="no-referrer" className="h-36 w-24 rounded-md bg-muted object-cover shadow-sm" data-cover />
-                : <span aria-hidden="true" className="flex h-36 w-24 items-center justify-center rounded-md bg-muted text-3xl">{type.icon}</span>}
-              <button type="submit" form="cover-form" className="text-xs text-muted-foreground hover:text-foreground">{coverUrl ? 'Find another' : 'Find cover'}</button>
+                ? <img src={coverUrl} alt={`${canLookUp ? 'Cover' : 'Picture'} of ${o.title}`} referrerPolicy="no-referrer" className={`rounded-md shadow-sm ${canLookUp ? 'h-36 w-24 bg-muted object-cover' : 'h-32 w-32 bg-white object-contain'}`} data-cover />
+                : <span aria-hidden="true" className={`flex items-center justify-center rounded-md bg-muted text-3xl ${canLookUp ? 'h-36 w-24' : 'h-32 w-32'}`}>{type.icon}</span>}
+              {canLookUp && <button type="submit" form="cover-form" className="text-xs text-muted-foreground hover:text-foreground">{coverUrl ? 'Find another' : 'Find cover'}</button>}
             </div>
           )}
         </div>
@@ -113,7 +114,7 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
         </div>
         <SaveShortcut form="object-form" />
       </form>
-      {coverProp && <form id="cover-form" action={fetchCoverAction}><input type="hidden" name="id" value={o.id} /></form>}
+      {canLookUp && <form id="cover-form" action={fetchCoverAction}><input type="hidden" name="id" value={o.id} /></form>}
 
       <div className="mt-4"><MarkdownDrop objectId={o.id} label={`Drop a markdown file to add it to the notes of this ${type.name.toLowerCase()}`} /></div>
 
