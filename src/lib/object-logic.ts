@@ -15,6 +15,11 @@ export const KIND_NAMES: Record<PropertyKind, string> = {
 export const isKind = (k: string): k is PropertyKind => (PROPERTY_KINDS as readonly string[]).includes(k);
 
 /** The choices of a select property: one per line, blanks dropped. */
+/** A URL property that holds a picture: "Cover" (books, with a cover lookup) or "Image" (anything else). */
+export const isPicture = (p: { kind: string; name: string }) => p.kind === 'url' && ['cover', 'image'].includes(p.name.toLowerCase());
+/** Only a "Cover" gets the Open Library / Google Books lookup. */
+export const isBookCover = (p: { kind: string; name: string }) => p.kind === 'url' && p.name.toLowerCase() === 'cover';
+
 export const choices = (options: string) => options.split('\n').map((s) => s.trim()).filter(Boolean);
 
 /** A type matches by its singular or plural name, or its id, ignoring case and spacing. */

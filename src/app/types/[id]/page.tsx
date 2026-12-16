@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { Settings2 } from 'lucide-react';
 import { duplicateGroups, getType, getTypeView, listObjects, listProperties, outgoingMany, type Obj, type ObjectProperty } from '@/lib/objects';
 import { mergeAction } from '../../objects/actions';
-import { choices, showValue } from '@/lib/object-logic';
+import { choices, isBookCover, isPicture, showValue } from '@/lib/object-logic';
 import { applyView, paramsFromQuery, parseView, viewInParams } from '@/lib/object-view';
 import { currentScope } from '@/lib/scope';
 import { goalColor } from '@/lib/goals';
@@ -32,8 +32,10 @@ export default async function TypePage({ params, searchParams }: { params: Promi
   if (!t) notFound();
   const scope = await currentScope();
   const [objects, props, links, dupes] = await Promise.all([listObjects(id, scope), listProperties(id), outgoingMany(id), duplicateGroups(id, scope)]);
-  // A "Cover" URL shows as a thumbnail by the name, not as a column.
-  const cover = props.find((p) => p.kind === 'url' && p.name.toLowerCase() === 'cover');
+  // A "Cover" or "Image" URL shows as a thumbnail by the name, not as a column. Covers are book-shaped,
+  // images (product photos) square and shown whole.
+  const cover = props.find(isPicture);
+  const bookish = !!cover && isBookCover(cover);
   const cols = props.filter((p) => p !== cover).slice(0, 6);
   // Sort, filters and layout: from the URL, else as this type was last left.
   const view = parseView(viewInParams(sp) ? sp : paramsFromQuery(await getTypeView(id)));
@@ -52,7 +54,7 @@ export default async function TypePage({ params, searchParams }: { params: Promi
         ? <a href={String(o.props[p.id])} target="_blank" rel="noreferrer" className="hover:underline">{showValue(p.kind, o.props[p.id])}</a>
         : showValue(p.kind, o.props[p.id]);
   const thumb = (o: Obj, cls: string) => cover && (o.props[cover.id]
-    ? <img src={String(o.props[cover.id])} alt="" loading="lazy" referrerPolicy="no-referrer" className={`${cls} shrink-0 bg-muted object-cover`} />
+    ? <img src={String(o.props[cover.id])} alt="" loading="lazy" referrerPolicy="no-referrer" className={`${cls} shrink-0 ${bookish ? 'bg-muted object-cover' : 'bg-white object-contain'}`} />
     : <span aria-hidden="true" className={`${cls} flex shrink-0 items-center justify-center bg-muted text-muted-foreground`}>{cls.includes('aspect') ? t.icon : ''}</span>);
   // The first two filled properties, for list rows and gallery cards.
   const summary = (o: Obj) => cols.filter((p) => p.kind !== 'object' ? o.props[p.id] !== undefined && o.props[p.id] !== null && o.props[p.id] !== '' : (links.get(o.id)?.get(p.id) ?? []).length).slice(0, 2);
@@ -79,7 +81,7 @@ export default async function TypePage({ params, searchParams }: { params: Promi
       <div className="mt-6"><MarkdownDrop typeId={t.id} label={t.id === 'book'
         ? 'Drop .epub, .mobi or markdown files to add books, many at once: title, author and description come from the file'
         : `Drop markdown files here to add ${t.plural.toLowerCase()}: title from the first heading, the rest as notes`} /></div>
-      {cover && objects.length > 0 && <div className="mt-3"><EnrichButton typeId={t.id} plural={t.plural} /></div>}
+      {bookish && objects.length > 0 && <div className="mt-3"><EnrichButton typeId={t.id} plural={t.plural} /></div>}
 
       {objects.length === 0 ? (
         <p className="mt-3 rounded-xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">
@@ -99,7 +101,7 @@ export default async function TypePage({ params, searchParams }: { params: Promi
                   <SelectBox id={o.id} title={o.title} reveal className="absolute top-2 left-2 z-[1]" />
                   <ObjectMenu id={o.id} title={o.title} className="absolute top-1.5 right-1.5 z-[1] rounded-md bg-background/80 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100" />
                   <Link href={`/o/${o.id}`} className="block hover:bg-muted/40">
-                    {cover ? thumb(o, 'aspect-[2/3] w-full text-3xl') : (
+                    {cover ? thumb(o, `${bookish ? 'aspect-[2/3]' : 'aspect-square'} w-full text-3xl`) : (
                       <div aria-hidden="true" data-avatar className={`flex h-24 items-center justify-center ${goalColor(t.color).soft} dark:bg-muted/60`}>
                         <span className={`flex h-14 w-14 items-center justify-center rounded-full bg-background/70 text-lg font-semibold tracking-wide ${goalColor(t.color).text} dark:text-foreground`}>
                           {initials(o.title) || t.icon}
@@ -119,7 +121,7 @@ export default async function TypePage({ params, searchParams }: { params: Promi
               {shown.map((o) => (
                 <li key={o.id} data-object={o.id} className="flex items-center gap-3 px-3.5 py-2 text-sm">
                   <SelectBox id={o.id} title={o.title} />
-                  {thumb(o, 'h-8 w-6 rounded-sm')}
+                  {thumb(o, bookish ? 'h-8 w-6 rounded-sm' : 'h-8 w-8 rounded-sm')}
                   <Link href={`/o/${o.id}`} className="min-w-0 flex-1 truncate font-medium hover:underline">{o.title}</Link>
                   <span className="hidden max-w-[50%] truncate text-xs text-muted-foreground sm:block">
                     {summary(o).map((p, i) => <span key={p.id}>{i > 0 && ' · '}{cell(o, p)}</span>)}
@@ -145,7 +147,7 @@ export default async function TypePage({ params, searchParams }: { params: Promi
                       <td className="py-2 pl-3.5"><SelectBox id={o.id} title={o.title} /></td>
                       <td className="max-w-72 truncate px-2 py-2">
                         <Link href={`/o/${o.id}`} className="flex items-center gap-2.5 font-medium hover:underline">
-                          {thumb(o, 'h-10 w-7 rounded-sm')}
+                          {thumb(o, bookish ? 'h-10 w-7 rounded-sm' : 'h-10 w-10 rounded-sm')}
                           <span className="truncate">{o.title}</span>
                         </Link>
                       </td>
