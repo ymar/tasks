@@ -44,3 +44,7 @@ One-time setup:
 3. In Claude: Settings > Connectors > Add custom connector, URL `https://tasks.ymar.nl/mcp`. Claude Code: `claude mcp add --transport http tasks https://tasks.ymar.nl/mcp`.
 
 The MCP server only answers on `MCP_ORIGIN` (wrangler.jsonc), not on workers.dev. Under `npm run dev` the `/mcp` route is open on localhost for testing, e.g. with `npx @modelcontextprotocol/inspector`.
+
+### AVEVA docs library
+
+`search_aveva_docs`, `get_aveva_topic` and `list_aveva_publications` read a private copy of docs.aveva.com in a second D1 database, `aveva-docs` (binding `AVEVA_DB`, schema in `migrations-aveva/`, full-text search with FTS5). It is separate so tasks-db stays small and its plain `wrangler d1 export` keeps working. The app never writes to it: the `sync_api.js` and `load_d1.js` scripts in the AVEVA_Articles repo fill it. Schema changes: `npx wrangler d1 migrations apply aveva-docs --remote`.
