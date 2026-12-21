@@ -6,7 +6,11 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   // Remote D1 database (tasks-db). Local dev uses .wrangler/state regardless of this id.
-  "d1_databases": [{ "binding": "DB", "database_name": "tasks-db", "database_id": "4232db84-a966-4e41-af55-f1012d9bbfa9", "migrations_dir": "migrations" }],
+  // aveva-docs: private copy of AVEVA documentation for the MCP tools, kept apart so tasks-db stays small and exportable.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "tasks-db", "database_id": "4232db84-a966-4e41-af55-f1012d9bbfa9", "migrations_dir": "migrations" },
+    { "binding": "AVEVA_DB", "database_name": "aveva-docs", "database_id": "023625dd-34f2-44f6-957b-e20ee99bfb45", "migrations_dir": "migrations-aveva" }
+  ],
   // OAuth grants and client registrations for the MCP server (src/worker).
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "bbdbd1dacf654636984e0d366dff6030" }],
   "vars": {

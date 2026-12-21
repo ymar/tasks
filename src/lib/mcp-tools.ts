@@ -36,6 +36,7 @@ import { REPEATS } from './task-logic';
 import { mondayOf, weekRange } from './week';
 import { readCalendars } from './calendar';
 import { addDays } from './format';
+import { AVEVA_FAMILIES, AvevaUnavailable, getAvevaTopic, listAvevaPublications, searchAveva } from './aveva';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 const TIME = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM (24h)');
@@ -76,7 +77,7 @@ async function run(body: () => Promise<unknown>) {
   try {
     return result(await body());
   } catch (e) {
-    if (e instanceof ToolError) return failure(e.message);
+    if (e instanceof ToolError || e instanceof AvevaUnavailable) return failure(e.message);
     throw e;
   }
 }
@@ -118,7 +119,8 @@ export function buildMcpServer(): McpServer {
     {
       instructions:
         "Ymar's personal tasks app: tasks with a planned day, optional deadline, priority, estimate and goal, grouped in workspaces (e.g. Personal, Work), plus goals and weekly plans. " +
-        'Dates are YYYY-MM-DD in the app time zone; every list says what "today" is. Ticking a repeating task moves it to its next date instead of finishing it.',
+        'Dates are YYYY-MM-DD in the app time zone; every list says what "today" is. Ticking a repeating task moves it to its next date instead of finishing it. ' +
+        'It also holds a private copy of AVEVA documentation (System Platform, OMI, PI, CONNECT, MES): for AVEVA product questions, call search_aveva_docs, then get_aveva_topic on the best hits, and cite their url.',
     },
   );
 
@@ -404,6 +406,52 @@ export function buildMcpServer(): McpServer {
         for (const task of a.task_ids ?? []) { await mustGetTask(task); await addTaskObjects(task, [id]); }
         return objectShape((await getObject(id))!, await listProperties());
       }),
+  );
+
+  server.registerTool(
+    'search_aveva_docs',
+    {
+      title: 'Search AVEVA docs',
+      description:
+        'Full-text search over a private copy of docs.aveva.com (System Platform, Application Server, InTouch, Historian, OMI, PI Server/AF/Vision/Web API, CONNECT, MES and more). ' +
+        'Every word must match; if nothing does, any word may. Returns the best topics with a breadcrumb and a snippet (matches in **bold**). ' +
+        'Use product terms as they appear in AVEVA docs ("alarm shelving", "redundant engine", "PI Buffer Subsystem"). Then read the useful hits with get_aveva_topic.',
+      inputSchema: {
+        query: z.string().min(1).max(300),
+        family: z.enum(AVEVA_FAMILIES).optional().describe('Only this product family'),
+        publication: z.string().optional().describe('Only this publication slug, from list_aveva_publications (e.g. "sp-appserver-2026")'),
+        limit: z.number().int().min(1).max(25).default(8),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (a) => run(async () => ({ results: await searchAveva(a) })),
+  );
+
+  server.registerTool(
+    'get_aveva_topic',
+    {
+      title: 'Read an AVEVA docs topic',
+      description: 'One topic in full, as Markdown, with its breadcrumb, publication and docs.aveva.com url.',
+      inputSchema: { id: z.string().describe('Topic id from search_aveva_docs, e.g. "connect/885323"') },
+      annotations: { readOnlyHint: true },
+    },
+    ({ id }) =>
+      run(async () => {
+        const t = await getAvevaTopic(id);
+        if (!t) throw new ToolError(`No AVEVA topic with id "${id}". Use an id from search_aveva_docs.`);
+        return t;
+      }),
+  );
+
+  server.registerTool(
+    'list_aveva_publications',
+    {
+      title: 'List AVEVA publications',
+      description: 'The AVEVA publications in the library, by family, with topic counts and when each was last synced.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    () => run(async () => ({ publications: await listAvevaPublications() })),
   );
 
   return server;

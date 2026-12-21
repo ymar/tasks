@@ -1,5 +1,7 @@
 interface CloudflareEnv {
   DB: D1Database;
+  /** AVEVA documentation library (migrations-aveva), read by the MCP tools. Filled by the AVEVA_Articles sync. */
+  AVEVA_DB?: D1Database;
   TIMEZONE?: string;
   /** OAuth grants and clients for the MCP server (src/worker). */
   OAUTH_KV?: KVNamespace;

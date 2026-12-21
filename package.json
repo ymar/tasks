@@ -7,7 +7,7 @@
     "build": "opennextjs-cloudflare build",
     "typecheck": "tsc --noEmit",
     "preview": "npm run build && opennextjs-cloudflare preview",
-    "db:migrate": "wrangler d1 migrations apply tasks-db --local",
+    "db:migrate": "wrangler d1 migrations apply tasks-db --local && wrangler d1 migrations apply aveva-docs --local",
     "db:reset": "rm -rf .wrangler/state && npm run db:migrate",
     "test": "playwright test"
   },
