@@ -6,6 +6,7 @@ import { mergeAction } from '../../objects/actions';
 import { choices, showValue } from '@/lib/object-logic';
 import { applyView, paramsFromQuery, parseView, viewInParams } from '@/lib/object-view';
 import { currentScope } from '@/lib/scope';
+import { AVEVA_TYPE, ensureAvevaObjects } from '@/lib/aveva';
 import { goalColor } from '@/lib/goals';
 import { NewObjectButton } from '../../objects/new-object';
 import { MarkdownDrop } from '../../objects/markdown-drop';
@@ -30,6 +31,8 @@ export default async function TypePage({ params, searchParams }: { params: Promi
   const sp = await searchParams;
   const t = await getType(id);
   if (!t) notFound();
+  // AVEVA publications come from the docs library: add any that are new before listing.
+  if (id === AVEVA_TYPE) await ensureAvevaObjects();
   const scope = await currentScope();
   const [objects, props, links, dupes] = await Promise.all([listObjects(id, scope), listProperties(id), outgoingMany(id), duplicateGroups(id, scope)]);
   // A "Cover" URL shows as a thumbnail by the name, not as a column.
