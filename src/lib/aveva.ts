@@ -1,5 +1,5 @@
 /**
- * The AVEVA documentation library (migration 0011): topics copied from docs.aveva.com by the
+ * The AVEVA documentation library (the aveva-docs database, migrations-aveva/): topics copied from docs.aveva.com by the
  * sync script in the AVEVA_Articles repo. The app only reads it, for the MCP tools.
  */
 import { cf } from './db';
