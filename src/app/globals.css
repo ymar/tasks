@@ -211,3 +211,9 @@
 .scratch-canvas ul[data-type='taskList'] ul[data-type='taskList'] { margin-top: 0.25em; }
 .scratch-canvas li > p { margin: 0; }
 .scratch-canvas a { color: var(--primary); cursor: text; }
+
+/* AVEVA documentation topics: wide tables scroll, images fit. Builds on .prose-notes. */
+.prose-aveva table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.92em; }
+.prose-aveva th, .prose-aveva td { border: 1px solid var(--border); padding: 0.35em 0.6em; text-align: left; vertical-align: top; }
+.prose-aveva th { background: var(--muted); font-weight: 600; }
+.prose-aveva img { max-width: 100%; height: auto; }

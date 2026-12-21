@@ -15,6 +15,8 @@ import { MarkdownDrop } from '../../objects/markdown-drop';
 import { SaveShortcut } from '../../objects/save-shortcut';
 import { NotesField } from '../../objects/notes-field';
 import TaskRow from '../../task-row';
+import { AVEVA_TYPE, avevaSlug } from '@/lib/aveva';
+import { AvevaTopicsSection } from '../../aveva/topics-section';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,8 +26,8 @@ const bareSelect = 'h-7 w-full rounded-md border border-transparent bg-transpare
 const KIND_ICON: Record<PropertyKind, LucideIcon> = { text: AlignLeft, number: Hash, date: Calendar, checkbox: SquareCheck, select: List, url: Globe, object: Box };
 const h2 = 'mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground';
 
-export default async function ObjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; saved?: string; cover?: string }> }) {
-  const [{ id }, { error, saved, cover: coverMsg }] = await Promise.all([params, searchParams]);
+export default async function ObjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; saved?: string; cover?: string; q?: string; from?: string }> }) {
+  const [{ id }, { error, saved, cover: coverMsg, q, from }] = await Promise.all([params, searchParams]);
   const o = await getObject(id);
   if (!o) notFound();
   const [types, props, out, back, all, tasks, wsList, goals, t] = await Promise.all([
@@ -116,6 +118,10 @@ export default async function ObjectPage({ params, searchParams }: { params: Pro
       {coverProp && <form id="cover-form" action={fetchCoverAction}><input type="hidden" name="id" value={o.id} /></form>}
 
       <div className="mt-4"><MarkdownDrop objectId={o.id} label={`Drop a markdown file to add it to the notes of this ${type.name.toLowerCase()}`} /></div>
+
+      {o.type_id === AVEVA_TYPE && avevaSlug(o.id) && (
+        <AvevaTopicsSection objectId={o.id} slug={avevaSlug(o.id)!} q={q ?? ''} from={Math.max(0, parseInt(from ?? '0', 10) || 0)} />
+      )}
 
       <section aria-labelledby="o-tasks-h" className="mt-10">
         <h2 id="o-tasks-h" className={h2}>Tasks</h2>
