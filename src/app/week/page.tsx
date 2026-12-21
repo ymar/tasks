@@ -49,7 +49,7 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
   // The week's yearly and quarterly goals with nothing under them on the board.
   const p = periodsOfDay(monday);
   const idle = goalList.filter((g) => {
-    if (g.archived_at || (scope && g.workspace_id !== scope) || (g.period !== p.year && g.period !== p.quarter)) return false;
+    if (g.archived_at || g.closed_at || g.done_at || (scope && g.workspace_id !== scope) || (g.period !== p.year && g.period !== p.quarter)) return false;
     const ids = subtree(g.id, goalList);
     return !tasks.some((x) => x.goal_id && ids.has(x.goal_id));
   });

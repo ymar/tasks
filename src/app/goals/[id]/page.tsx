@@ -5,17 +5,22 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { addGoal, addTask, archiveGoal, editGoal } from '../../actions';
+import { CheckinForm, GoalStatus, GoalTick, METRIC_ERRORS, MetricFields, ProgressBar } from '../../goal-progress';
+import { deleteCheckin } from '../../plan/actions';
 import TaskRow from '../../task-row';
 import { GoalOptions } from '../../goal-options';
-import { goalCounts, goalTasks, listGoals, listWorkspaces, today } from '@/lib/db';
+import { goalCounts, goalTasks, listCheckins, listGoals, listWorkspaces, today } from '@/lib/db';
 import { formatMinutes } from '@/lib/duration';
+import { shortDate } from '@/lib/format';
 import { GOAL_COLORS, goalColor } from '@/lib/goals';
 import { LEVEL_NAMES, childPeriods, periodLabel, periodsOfDay, periodsOfYear, yearOf } from '@/lib/period';
+import { averageScore, formatScore, formatValue } from '@/lib/progress';
 import { ancestors, subtree } from '@/lib/rollup';
 
 export const dynamic = 'force-dynamic';
 
 const ERRORS: Record<string, string> = {
+  ...METRIC_ERRORS,
   period: 'Pick when the goal is for.',
   parent: 'It can’t go under that goal: a quarterly goal sits under a yearly goal of the same year, a milestone under a quarterly goal of its quarter.',
 };
@@ -28,10 +33,11 @@ export default async function GoalPage({ params, searchParams }: { params: Promi
   if (!g) notFound();
   const byId = new Map(all.map((x) => [x.id, x]));
   const under = subtree(g.id, all);
-  const { open, done } = await goalTasks([...under]);
+  const [{ open, done }, checkins] = await Promise.all([goalTasks([...under]), g.level === 'quarter' ? listCheckins(g.id) : []]);
   const openMinutes = open.reduce((n, x) => n + (x.estimate ?? 0), 0);
   const trail = ancestors(g.id, byId).reverse();
   const children = all.filter((x) => x.parent_id === g.id && !x.archived_at);
+  const average = g.level === 'year' ? averageScore(children) : null;
   const y = Number(yearOf(g.period));
   const periods = [y - 1, y, y + 1].map(String);
   // Possible parents: anything a level up that isn't this goal or under it. The server checks the fit.
@@ -46,7 +52,7 @@ export default async function GoalPage({ params, searchParams }: { params: Promi
         <Link href={`/goals?year=${yearOf(g.period)}`} className="hover:text-foreground">← Goals {yearOf(g.period)}</Link>
         {trail.map((a) => <span key={a.id}>› <Link href={`/goals/${a.id}`} className="hover:text-foreground">{a.name}</Link></span>)}
       </nav>
-      <p className="mt-4 text-xs font-medium uppercase tracking-wide text-muted-foreground" data-testid="goal-kind">{LEVEL_NAMES[g.level]} · {periodLabel(g.period)}</p>
+      <p className="mt-4 text-xs font-medium uppercase tracking-wide text-muted-foreground" data-testid="goal-kind">{LEVEL_NAMES[g.level]} · {g.level === 'year' ? g.period : <Link href={`/plan/${g.period}`} className="hover:text-foreground">{periodLabel(g.period)}</Link>}</p>
       {error && ERRORS[error] && <p role="alert" className="mt-2 text-sm text-destructive">{ERRORS[error]}</p>}
 
       <form action={editGoal} className="mt-1 space-y-4">
@@ -83,12 +89,53 @@ export default async function GoalPage({ params, searchParams }: { params: Promi
             </select>
           </div>
         </div>
+        {g.level === 'quarter' && (
+          <fieldset className="space-y-1.5">
+            <legend className="mb-1.5 text-sm font-medium">Measured by</legend>
+            <MetricFields goal={g} />
+            <p className="text-xs text-muted-foreground">Leave the target empty for a goal that is simply done or not done.</p>
+          </fieldset>
+        )}
         <div className="space-y-1.5"><Label htmlFor="g-notes">Why it matters, and how you&apos;ll know it&apos;s done</Label>
           <Textarea id="g-notes" name="notes" defaultValue={g.notes} rows={3} />
         </div>
         <Button type="submit" variant="outline" size="sm">Save</Button>
       </form>
       {g.archived_at && <p className="mt-2 text-sm text-amber-700">Archived. Its tasks keep the link.</p>}
+
+      {average !== null && <p className="mt-6 text-sm text-muted-foreground">Score so far: <strong className="text-foreground">{formatScore(average)}</strong>, the average of its scored quarterly goals.</p>}
+
+      {g.level !== 'year' && (
+        <section aria-label="Progress" className="mt-8 space-y-3">
+          <h2 className="flex items-baseline justify-between text-xs font-medium uppercase tracking-wide text-muted-foreground">Progress <span className="normal-case"><GoalStatus goal={g} today={t} /></span></h2>
+          {(g.level === 'month' || g.metric_target === null) && !g.closed_at && (
+            <div className="flex items-center gap-2 text-sm"><GoalTick goal={g} /> {g.done_at ? 'Done' : 'Not done yet'}</div>
+          )}
+          {g.level === 'quarter' && g.metric_target !== null && (
+            <>
+              <ProgressBar goal={g} today={t} />
+              {!g.closed_at && <CheckinForm goal={g} back={`/goals/${g.id}`} />}
+            </>
+          )}
+          {checkins.length > 0 && (
+            <ul aria-label="Check-ins" className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card text-sm">
+              {[...checkins].reverse().map((c) => (
+                <li key={c.id} className="flex items-center gap-3 px-3.5 py-2">
+                  <span className="w-14 shrink-0 text-xs text-muted-foreground">{shortDate(c.day)}</span>
+                  <span className="shrink-0 font-medium tabular-nums">{formatValue(c.value, g.metric_unit)}</span>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground" title={c.note}>{c.note}</span>
+                  {!g.closed_at && (
+                    <form action={deleteCheckin}>
+                      <input type="hidden" name="id" value={c.id} />
+                      <button type="submit" aria-label={`Remove check-in of ${shortDate(c.day)}: ${formatValue(c.value, g.metric_unit)}`} className="rounded px-1 text-muted-foreground hover:text-destructive">×</button>
+                    </form>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {slots.length > 0 && (
         <section aria-label={g.level === 'year' ? 'Quarterly goals' : 'Milestones'} className="mt-8">
@@ -101,7 +148,7 @@ export default async function GoalPage({ params, searchParams }: { params: Promi
                   <li key={c.id} data-goal={c.id} className="flex items-center gap-3 px-3.5 py-2.5">
                     <span className="w-20 shrink-0 text-xs text-muted-foreground">{periodLabel(c.period, false)}</span>
                     <Link href={`/goals/${c.id}`} className="min-w-0 flex-1 truncate text-[15px] hover:underline">{c.name}</Link>
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{n} open</span>
+                    <span className="flex shrink-0 gap-3 text-xs tabular-nums text-muted-foreground"><GoalStatus goal={c} today={t} /> {n} open</span>
                   </li>
                 );
               })}
@@ -115,7 +162,8 @@ export default async function GoalPage({ params, searchParams }: { params: Promi
             </select>
             <Input name="name" required autoComplete="off" maxLength={120}
               aria-label={g.level === 'year' ? 'New quarterly goal' : 'New milestone'}
-              placeholder={g.level === 'year' ? 'New quarterly goal… something you can measure' : 'New milestone… a checkpoint for this quarter'} className="h-9 min-w-0 flex-1" />
+              placeholder={g.level === 'year' ? 'New quarterly goal… something you can measure' : 'New milestone… a checkpoint for this quarter'} className="h-9 min-w-48 flex-1" />
+            {g.level === 'year' && <MetricFields />}
             <Button type="submit" size="lg" variant="outline">Add</Button>
           </form>
         </section>

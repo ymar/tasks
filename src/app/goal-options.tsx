@@ -13,7 +13,7 @@ export function GoalOptions({ goals, exclude }: { goals: Goal[]; exclude?: Set<s
     <optgroup key={y} label={y}>
       {rows.filter((r) => yearOf(r.goal.period) === y).map(({ goal: g, depth }) => (
         <option key={g.id} value={g.id}>
-          {'   '.repeat(depth)}{g.name}{g.level !== 'year' ? ` (${periodLabel(g.period, false)})` : ''}{g.archived_at ? ' (archived)' : ''}
+          {'   '.repeat(depth)}{g.name}{g.level !== 'year' ? ` (${periodLabel(g.period, false)})` : ''}{g.archived_at ? ' (archived)' : g.closed_at ? ' (closed)' : ''}
         </option>
       ))}
     </optgroup>

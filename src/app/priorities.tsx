@@ -28,7 +28,7 @@ export function Priorities({ monday, priorities, goals, tasks, mode, full }: {
   full?: boolean;
 }) {
   const byId = new Map(goals.map((g) => [g.id, g]));
-  const pickable = goals.filter((g) => !g.archived_at);
+  const pickable = goals.filter((g) => !g.archived_at && !g.closed_at);
   return (
     <section aria-label="Priorities this week" className="rounded-xl border border-border bg-card">
       <header className="flex items-baseline justify-between gap-2 px-3.5 pt-3">

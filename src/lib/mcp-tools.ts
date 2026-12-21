@@ -29,6 +29,7 @@ import {
   type Task,
   type TaskPatch,
 } from './db';
+import { currentOf, paceOf } from './progress';
 import { subtree } from './rollup';
 import { addLinks, addTaskObjects, findOrCreate, getObject, listProperties, listTypes, outgoing, searchObjects, taskObjects, updateObject, type Obj, type ObjectProperty } from './objects';
 import { findType, parseValue } from './object-logic';
@@ -264,13 +265,13 @@ export function buildMcpServer(): McpServer {
     {
       title: 'List goals',
       description:
-        'Goals as a tree: year goals, quarterly goals under them, monthly milestones under those (parent_id links them; path names the chain). With open task count and when a task under it was last finished.',
+        'Goals as a tree: year goals, quarterly goals under them, monthly milestones under those (parent_id links them; path names the chain). A quarterly goal can have a metric (start, target, current value and pace: on track, behind, reached); closed ones have a score from 0 to 1. With open task count and when a task under it was last finished.',
       inputSchema: { workspace: WORKSPACE.optional(), include_archived: z.boolean().default(false) },
       annotations: { readOnlyHint: true },
     },
     ({ workspace, include_archived }) =>
       run(async () => {
-        const [goals, counts] = await Promise.all([listGoals(include_archived, workspace ?? null), goalCounts()]);
+        const [goals, counts, t] = await Promise.all([listGoals(include_archived, workspace ?? null), goalCounts(), today()]);
         return goals.map((g) => ({
           id: g.id,
           name: g.name,
@@ -281,6 +282,10 @@ export function buildMcpServer(): McpServer {
           ...(g.notes ? { notes: g.notes } : {}),
           workspace: g.workspace_id,
           archived: !!g.archived_at,
+          ...(g.level === 'quarter' && g.metric_target !== null
+            ? { metric: { unit: g.metric_unit, start: g.metric_start ?? 0, target: g.metric_target, current: currentOf(g), last_updated: g.last_checkin, pace: paceOf(g, t) } }
+            : g.level === 'year' ? {} : { done: !!g.done_at }),
+          ...(g.closed_at ? { closed: true, score: g.score } : {}),
           open_tasks: counts.get(g.id)?.open ?? 0,
           last_done: counts.get(g.id)?.last_done ?? null,
         }));

@@ -3,7 +3,7 @@
 import { Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Inbox, LayoutGrid, Plus, Search, Settings, Shapes, Snowflake, Sun, Target } from 'lucide-react';
+import { Archive, CalendarDays, CalendarRange, Check, ClipboardCheck, Gauge, Inbox, LayoutGrid, Plus, Search, Settings, Shapes, Snowflake, Sun, Target } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader,
   SidebarGroupAction, SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem,
@@ -24,6 +24,7 @@ const ITEMS = [
 const PLAN = [
   { href: '/week', label: 'Week', icon: LayoutGrid },
   { href: '/goals', label: 'Goals', icon: Target },
+  { href: '/plan', label: 'Quarter', icon: Gauge },
   { href: '/review', label: 'Review', icon: ClipboardCheck },
   { href: '/archive', label: 'Archive', icon: Archive },
   { href: '/search', label: 'Search', icon: Search },
@@ -109,7 +110,7 @@ function PlanItems() {
   return (
     <nav aria-label="Plan"><SidebarMenu>
       {PLAN.map(({ href, label, icon: Icon }) => {
-        const active = path === href;
+        const active = path === href || (href === '/plan' && path.startsWith('/plan/'));
         return (
           <SidebarMenuItem key={href}>
             <SidebarMenuButton isActive={active} render={<Link href={href} aria-current={active ? 'page' : undefined} />}>
