@@ -11,13 +11,20 @@ import { planningYear } from '@/lib/period';
 import { currentScope } from '@/lib/scope';
 import { CommandPalette } from './command-palette';
 import { ThemeToggle } from './theme-toggle';
+import { PushRefresh } from './push-refresh';
 import { currentTheme } from '@/lib/theme';
 import { allObjectRefs, listTypes } from '@/lib/objects';
 import { NewObjectDialog } from './objects/new-object';
 
 const geist = Geist({ subsets: ['latin'], variable: '--font-sans' });
 
-export const metadata: Metadata = { title: 'Tasks', description: 'A calm task list.' };
+export const metadata: Metadata = {
+  title: 'Tasks',
+  description: 'A calm task list.',
+  // Lets iOS open the Home Screen icon as an app, which it needs for notifications, even if it can't read the manifest.
+  appleWebApp: { title: 'Tasks' },
+  other: { 'apple-mobile-web-app-capable': 'yes' },
+};
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 
 // The sidebar counts come from D1, so every route (including the built-in
@@ -38,6 +45,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const workspaces = wsRows.map(({ id, name }) => ({ id, name }));
   return (
     <html lang="en" className={cn('font-sans', geist.variable, theme !== 'system' && theme)} suppressHydrationWarning>
+      <head>
+        {/* By hand, not through metadata: behind Cloudflare Access the manifest is only served with cookies. */}
+        <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
+      </head>
       <body className="min-h-screen font-sans antialiased">
         <TooltipProvider>
           <SidebarProvider>
@@ -54,6 +65,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             </SidebarInset>
           </SidebarProvider>
           <NewObjectDialog types={types} />
+          <PushRefresh />
         </TooltipProvider>
       </body>
     </html>

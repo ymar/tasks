@@ -9,6 +9,8 @@
  * - Discovery, registration and token endpoints are served by the library.
  * - Everything else is the app, unchanged.
  *
+ * A cron trigger (wrangler.jsonc) calls `scheduled` every minute to send task reminders.
+ *
  * Access must let /mcp, /oauth/* and /.well-known/* through (MCP clients can't do an Access
  * login); see README "MCP server".
  */
@@ -18,6 +20,7 @@ import nextWorker from '../../.open-next/worker.js';
 import { verifyAccess } from './access';
 import { consentPage, errorPage } from './consent';
 import { MCP_USER_HEADER } from '../lib/mcp-auth';
+import { sendReminders } from '../lib/reminders';
 
 type Env = CloudflareEnv;
 interface Props {
@@ -133,5 +136,8 @@ export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (!env.MCP_ORIGIN || !env.OAUTH_KV) return next.fetch(withUser(req, null) as never, env, ctx);
     return oauthFor(env).fetch(req, env, ctx);
+  },
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await sendReminders(env.DB, env.TIMEZONE || 'UTC');
   },
 } satisfies ExportedHandler<Env>;

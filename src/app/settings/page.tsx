@@ -1,8 +1,10 @@
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { listWorkspaces } from '@/lib/db';
+import { database, listWorkspaces } from '@/lib/db';
 import { WORK_END, WORK_START, calendarLinks, describeLink } from '@/lib/calendar';
+import { vapidKeys } from '@/lib/reminders';
 import { removeCalendar, saveCalendar } from './actions';
+import { Reminders } from './reminders';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,14 +12,22 @@ const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${St
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ ws?: string; error?: string; saved?: string }> }) {
   const { ws, error, saved } = await searchParams;
-  const [workspaces, links] = await Promise.all([listWorkspaces(), calendarLinks()]);
+  const [workspaces, links, vapid] = await Promise.all([listWorkspaces(), calendarLinks(), database().then(vapidKeys)]);
   const byWs = new Map(links.map((l) => [l.workspace_id, l.url]));
 
   return (
     <>
       <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Settings</h1>
 
-      <section aria-labelledby="calendars" className="mt-8">
+      <section aria-labelledby="reminders" className="mt-8">
+        <h2 id="reminders" className="text-lg font-semibold">Reminders</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Get a notification when a task&apos;s time comes, from every workspace. Tasks without a time stay quiet. Turn it on once on each device that should get them.
+        </p>
+        <Reminders publicKey={vapid.publicKey} />
+      </section>
+
+      <section aria-labelledby="calendars" className="mt-10">
         <h2 id="calendars" className="text-lg font-semibold">Calendars</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Link a published calendar to each workspace. Meetings between {hhmm(WORK_START)} and {hhmm(WORK_END)} come off a day&apos;s hours on the week board and Next 7 days, and today&apos;s show on Today. Read only: nothing is written back.
