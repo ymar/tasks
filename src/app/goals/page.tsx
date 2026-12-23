@@ -2,11 +2,13 @@ import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { addGoal } from '../actions';
+import { GoalStatus, METRIC_ERRORS, MetricFields } from '../goal-progress';
 import { doneBetween, goalCounts, listGoals, listWorkspaces, today, weekTasks, type Goal } from '@/lib/db';
 import { addDays, shortDate } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
 import { goalColor } from '@/lib/goals';
 import { childPeriods, periodLabel, periodsOfDay, planningYear, yearOf } from '@/lib/period';
+import { averageScore, formatScore, isReached } from '@/lib/progress';
 import { rollup, subtree } from '@/lib/rollup';
 import { currentScope } from '@/lib/scope';
 import { localDate, mondayOf } from '@/lib/week';
@@ -14,6 +16,7 @@ import { localDate, mondayOf } from '@/lib/week';
 export const dynamic = 'force-dynamic';
 
 const ERRORS: Record<string, string> = {
+  ...METRIC_ERRORS,
   period: 'Pick when the goal is for.',
   parent: 'That goal can’t go there: a quarterly goal sits under a yearly goal of the same year, a milestone under a quarterly goal of its quarter.',
 };
@@ -40,7 +43,7 @@ export default async function GoalsPage({ searchParams }: { searchParams: Promis
   const week = rollup(all, done);
   const openUnder = (g: Goal) => [...subtree(g.id, all)].reduce((n, id) => n + (counts.get(id)?.open ?? 0), 0);
   const plannedUnder = (g: Goal) => { const ids = subtree(g.id, all); return planned.some((x) => x.goal_id && ids.has(x.goal_id) && !x.done_at); };
-  const nowQ = periodsOfDay(t).quarter;
+  const now = periodsOfDay(t);
   const total = done.reduce((n, x) => n + (x.estimate ?? 0), 0);
   const unlinked = done.filter((x) => !x.goal_id).reduce((n, x) => n + (x.estimate ?? 0), 0);
   const thisYear = year === yearOf(t);
@@ -48,18 +51,23 @@ export default async function GoalsPage({ searchParams }: { searchParams: Promis
   const stats = (g: Goal) => {
     const mins = week.get(g.id)?.total.minutes ?? 0;
     const last = counts.get(g.id)?.last_done;
+    // Only goals that run now can miss a week.
+    const running = Object.values(now).includes(g.period) && !g.closed_at && !isReached(g);
+    const average = g.level === 'year' ? averageScore(kids(g)) : null;
     return (
-      <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-        {!scope && <span>{workspaces.get(g.workspace_id)?.name}</span>}
+      <span className="flex w-full flex-wrap items-center gap-x-3 pl-5 text-xs text-muted-foreground sm:w-auto sm:shrink-0 sm:pl-0">
+        {!scope && g.level === 'year' && <span>{workspaces.get(g.workspace_id)?.name}</span>}
+        <GoalStatus goal={g} today={t} />
+        {average !== null && <span className="tabular-nums text-foreground" title="Average of its scored quarterly goals, 0 to 1">scored {formatScore(average)}</span>}
         {mins > 0 && <span className="tabular-nums" title="Finished this week, including everything under it (estimates)">{formatMinutes(mins)} this week</span>}
-        {thisYear && !mins && !plannedUnder(g) && <span className="text-amber-600">nothing this week</span>}
+        {running && !mins && !plannedUnder(g) && <span className="text-amber-600">nothing this week</span>}
         <span className="tabular-nums">{openUnder(g)} open</span>
         {last && <span className="hidden sm:inline" title="Last finished">last {shortDate(localDate(last, undefined))}</span>}
       </span>
     );
   };
   const line = (g: Goal, depth: number, label?: string) => (
-    <li key={g.id} data-goal={g.id} data-level={g.level} className="flex items-center gap-3 py-2.5 pr-3.5" style={{ paddingLeft: `${0.875 + depth * 1.5}rem` }}>
+    <li key={g.id} data-goal={g.id} data-level={g.level} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2.5 pr-3.5 sm:flex-nowrap" style={{ paddingLeft: `${0.875 + depth * 1.5}rem` }}>
       <span className={`shrink-0 rounded-full ${goalColor(g.color).dot} ${depth ? 'h-2 w-2' : 'h-2.5 w-2.5'}`} aria-hidden="true" />
       {label && <span className="w-16 shrink-0 text-xs text-muted-foreground">{label}</span>}
       <Link href={`/goals/${g.id}`} className={`min-w-0 flex-1 truncate hover:underline ${depth ? 'text-sm' : 'text-[15px] font-medium'}`}>{g.name}</Link>
@@ -76,6 +84,7 @@ export default async function GoalsPage({ searchParams }: { searchParams: Promis
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Goals {year}{here && <span className="font-normal text-muted-foreground"> · {here.name}</span>}</h1>
         <nav aria-label="Years" className="flex items-center gap-1">
+          {childPeriods(year).map((q) => <Button key={q} variant="outline" size="sm" nativeButton={false} render={<Link href={`/plan/${q}`} />}>{periodLabel(q, false)}</Button>)}
           <Button variant="ghost" size="sm" nativeButton={false} render={<Link href={`/goals?year=${Number(year) - 1}`} />}>← {Number(year) - 1}</Button>
           <Button variant="ghost" size="sm" nativeButton={false} render={<Link href={`/goals?year=${Number(year) + 1}`} />}>{Number(year) + 1} →</Button>
         </nav>
@@ -113,10 +122,11 @@ export default async function GoalsPage({ searchParams }: { searchParams: Promis
                 <form action={addGoal} className="mt-2 flex flex-wrap gap-2">
                   <input type="hidden" name="parent_id" value={g.id} />
                   <input type="hidden" name="back" value={`/goals?year=${year}`} />
-                  <select name="period" aria-label={`Quarter for a new goal under ${g.name}`} defaultValue={childPeriods(year).includes(nowQ) ? nowQ : `${year}-Q1`} className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm">
+                  <select name="period" aria-label={`Quarter for a new goal under ${g.name}`} defaultValue={childPeriods(year).includes(now.quarter) ? now.quarter : `${year}-Q1`} className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm">
                     {childPeriods(year).map((q) => <option key={q} value={q}>{periodLabel(q, false)}</option>)}
                   </select>
-                  <Input name="name" required autoComplete="off" maxLength={120} aria-label={`New quarterly goal under ${g.name}`} placeholder="Something you can measure, like “2 new clients signed”" className="h-8 min-w-0 flex-1" />
+                  <Input name="name" required autoComplete="off" maxLength={120} aria-label={`New quarterly goal under ${g.name}`} placeholder="Something you can measure, like “New clients signed”" className="h-8 min-w-48 flex-1" />
+                  <MetricFields />
                   <Button type="submit" size="sm" variant="outline">Add</Button>
                 </form>
               </details>

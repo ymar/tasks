@@ -21,7 +21,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
     getTask(id), listGoals(true), listWorkspaces(), listSteps(id), taskLinks(id), blockerCandidates(id), taskObjects(id), allObjectRefs(), listTypes(),
   ]);
   if (!t) notFound();
-  const shown = goals.filter((g) => !g.archived_at || g.id === t.goal_id);
+  const shown = goals.filter((g) => (!g.archived_at && !g.closed_at) || g.id === t.goal_id);
   const wsName = new Map(wsList.map((w) => [w.id, w.name]));
   const openBlockers = links.blockers.filter((b) => !b.done_at);
   return (

@@ -5,12 +5,13 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import {
   DEFAULT_WORKSPACE, addBlocker, addPriority, addStep, createGoal, promoteStep, removeBlocker, removePriority, removeStep, renameStep, setPriorityDone, setStepDone, createTask, getGoal, listGoals, listWorkspaces, moveTask, removeTask, rollOver, saveWeek, setDayHours,
-  saveScratchpad, setDone, setIced, today, updateGoal, updateTask, wrapUpDay, type Goal, type MoveTarget, type Priority,
+  saveScratchpad, setDone, setIced, today, updateGoal, updateTask, wrapUpDay, type Goal, type MetricInput, type MoveTarget, type Priority,
 } from '@/lib/db';
 import { GOAL_COLORS, takeGoalTag, takeWorkspaceTag } from '@/lib/goals';
 import { SCOPE_COOKIE, currentScope } from '@/lib/scope';
 import { isPeriod, parentPeriod, periodsOfDay } from '@/lib/period';
 import { subtree } from '@/lib/rollup';
+import { parseNumber } from '@/lib/progress';
 import { mondayOf } from '@/lib/week';
 import { isIsoDay, parseTime } from '@/lib/format';
 import { parseMinutes } from '@/lib/duration';
@@ -44,7 +45,7 @@ async function quickAdd(input: string, form: FormData) {
   // Tags match the goals you're working on now first: this quarter's, this month's, this year's.
   const p = periodsOfDay(now);
   const rank = (x: { period: string }) => [p.quarter, p.month, p.year].indexOf(x.period) >>> 0;
-  const g = takeGoalTag(raw, [...goals].sort((a, b) => rank(a) - rank(b)));
+  const g = takeGoalTag(raw, goals.filter((x) => !x.closed_at && !x.done_at).sort((a, b) => rank(a) - rank(b)));
   const goalField = text(form, 'goal_id');
   const goal_id = goals.some((x) => x.id === goalField) ? goalField : g.goalId ?? null;
   // The workspace: the goal's if there is one, else "@work", else the one being shown.
@@ -188,17 +189,33 @@ function place(form: FormData, all: Goal[], self?: string): { period: string; pa
   return { period, parent_id: parent.id, parent };
 }
 
+/**
+ * The number a goal is measured by, from the Start / Target / Unit fields. Undefined when the form
+ * doesn't have them; 'metric' (an error word for the page) when they can't be read or don't add up.
+ */
+function metric(form: FormData): MetricInput | undefined | 'metric' {
+  if (!form.has('metric_target')) return undefined;
+  const [from, to] = [text(form, 'metric_start'), text(form, 'metric_target')];
+  const unit = text(form, 'metric_unit').slice(0, 20);
+  if (!to) return from ? 'metric' : { unit: '', start: null, target: null };
+  const target = parseNumber(to);
+  const start = from ? parseNumber(from) : 0;
+  if (target === null || start === null || start === target) return 'metric';
+  return { unit, start, target };
+}
+
 export async function addGoal(form: FormData) {
   const name = text(form, 'name').slice(0, 120);
   if (!name) return;
   const all = await listGoals(true);
   const at = place(form, all);
   const back = text(form, 'back') || '/goals';
-  if (typeof at === 'string') redirect(`${back}${back.includes('?') ? '&' : '?'}error=${at}`);
+  const m = metric(form);
+  if (typeof at === 'string' || m === 'metric') redirect(`${back}${back.includes('?') ? '&' : '?'}error=${typeof at === 'string' ? at : m}`);
   // A child shares its parent's workspace and colour; a new top goal takes the next colour.
   const workspace_id = at.parent?.workspace_id ?? (await workspaceField(form)) ?? (await currentScope()) ?? DEFAULT_WORKSPACE;
   const c = at.parent?.color ?? (text(form, 'color') ? color(form) : all.filter((g) => !g.parent_id).length % GOAL_COLORS.length);
-  await createGoal({ name, color: c, workspace_id, period: at.period, parent_id: at.parent_id });
+  await createGoal({ name, color: c, workspace_id, period: at.period, parent_id: at.parent_id, metric: m });
   revalidatePath('/', 'layout');
 }
 
@@ -209,11 +226,14 @@ export async function editGoal(form: FormData) {
   const all = await listGoals(true);
   const at = form.has('period') ? place(form, all, id) : null;
   if (typeof at === 'string') redirect(`/goals/${id}?error=${at}`);
+  const m = metric(form);
+  if (m === 'metric') redirect(`/goals/${id}?error=metric`);
   await updateGoal(id, {
     ...(name ? { name } : {}),
     ...(form.has('color') ? { color: color(form) } : {}),
     ...(form.has('notes') ? { notes: text(form, 'notes').slice(0, 5000) } : {}),
     ...(workspace_id ? { workspace_id } : {}),
+    ...(m ? { metric: m } : {}),
     ...(at ? { placement: { period: at.period, parent_id: at.parent_id } } : {}),
   });
   revalidatePath('/', 'layout');

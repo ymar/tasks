@@ -4,10 +4,11 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { saveReview } from '../actions';
 import TaskRow from '../task-row';
-import { doneBetween, getWeek, goalCounts, listGoals, listPriorities, listWorkspaces, staleTasks, today, weekTasks, type Task } from '@/lib/db';
+import { doneBetween, getWeek, goalCounts, listCheckins, listGoals, listPriorities, listWorkspaces, staleTasks, today, weekTasks, type Task } from '@/lib/db';
 import { Priorities } from '../priorities';
 import { currentScope } from '@/lib/scope';
 import { periodLabel, periodsOfDay } from '@/lib/period';
+import { formatNumber, formatValue, needsCheckin, valueOn } from '@/lib/progress';
 import { rollup, rootOf } from '@/lib/rollup';
 import { addDays, dayLabel, isIsoDay, shortDate } from '@/lib/format';
 import { formatMinutes } from '@/lib/duration';
@@ -24,8 +25,8 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const sunday = addDays(monday, 6);
   const scope = await currentScope();
   const prioritiesAll = await listPriorities(monday);
-  const [week, done, planned, goalList, counts, stale, wsList] = await Promise.all([
-    getWeek(monday), doneBetween(monday, sunday, scope), weekTasks(monday, scope), listGoals(true, scope), goalCounts(), staleTasks(2, scope), listWorkspaces(),
+  const [week, done, planned, goalList, counts, stale, wsList, checkins] = await Promise.all([
+    getWeek(monday), doneBetween(monday, sunday, scope), weekTasks(monday, scope), listGoals(true, scope), goalCounts(), staleTasks(2, scope), listWorkspaces(), listCheckins(),
   ]);
   const goals = new Map(goalList.map((g) => [g.id, g]));
   const workspaces = new Map(wsList.map((w) => [w.id, w]));
@@ -50,7 +51,16 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   }
   // Goals that should have moved this week: the week's yearly goals and quarterly goals.
   const p = periodsOfDay(monday);
-  const idle = goalList.filter((g) => !g.archived_at && (g.period === p.year || g.period === p.quarter) && !roll.get(g.id)?.total.count);
+  const idle = goalList.filter((g) => !g.archived_at && !g.closed_at && !g.done_at && (g.period === p.year || g.period === p.quarter) && !roll.get(g.id)?.total.count);
+  // Quarterly goals whose number changed this week, and running ones nobody updated in two weeks.
+  const moved = goalList.flatMap((g) => {
+    if (g.metric_target === null || !checkins.some((c) => c.goal_id === g.id && c.day >= monday && c.day <= sunday)) return [];
+    return [{ g, before: valueOn(g, checkins, addDays(monday, -1)), after: valueOn(g, checkins, sunday) }];
+  });
+  const silent = goalList.filter((g) => !g.archived_at && g.period === periodsOfDay(t).quarter && needsCheckin(g, t));
+  // The last week that starts in a month closes it: time for the monthly check, or to score the quarter.
+  const after = periodsOfDay(addDays(monday, 7));
+  const wraps = after.month !== p.month && t >= addDays(monday, 4);
   const max = Math.max(1, ...[...byGoal.values()].map((v) => v.minutes || v.count));
   const days = [...new Set(done.map((x) => x.done_day))].sort();
   const isFuture = monday > mondayOf(t);
@@ -145,6 +155,37 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
             </p>
           )}
         </section>
+      )}
+
+      {(moved.length > 0 || silent.length > 0) && (
+        <section aria-label="Goal numbers" className="mt-8">
+          <h2 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Goal numbers</h2>
+          {moved.length > 0 && (
+            <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+              {moved.map(({ g, before, after: now }) => (
+                <li key={g.id} className="flex items-center gap-3 px-3.5 py-2.5 text-sm">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${goalColor(g.color).dot}`} aria-hidden="true" />
+                  <Link href={`/goals/${g.id}`} className="min-w-0 flex-1 truncate hover:underline">{g.name}</Link>
+                  <span className="shrink-0 tabular-nums">{formatNumber(before)} → {formatValue(now, g.metric_unit)}</span>
+                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">of {formatNumber(g.metric_target!)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {silent.length > 0 && (
+            <p className="mt-2 text-sm text-amber-700 dark:text-amber-400">
+              Not updated in two weeks:{' '}
+              {silent.map((g, i) => <span key={g.id}>{i > 0 && ', '}<Link href={`/goals/${g.id}`} className="underline underline-offset-2">{g.name}</Link></span>)}.
+            </p>
+          )}
+        </section>
+      )}
+
+      {wraps && (
+        <p className="mt-8 rounded-xl border border-border bg-card px-3.5 py-3 text-sm">
+          This week closes {periodLabel(p.month)}: <Link href={`/plan/${p.month}`} className="font-medium underline underline-offset-2">do the monthly check</Link>
+          {after.quarter !== p.quarter && <> and <Link href={`/plan/${p.quarter}`} className="font-medium underline underline-offset-2">score {periodLabel(p.quarter)}</Link></>}.
+        </p>
       )}
 
       {left.length > 0 && (

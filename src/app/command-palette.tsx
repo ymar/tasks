@@ -19,6 +19,7 @@ const PAGES: [string, string][] = [
   ['Scheduled', '/?view=scheduled'],
   ['Done', '/?view=done'],
   ['Goals', '/goals'],
+  ['Quarter', '/plan'],
   ['Review last week', '/review'],
   ['Archive', '/archive'],
   ['Search', '/search'],

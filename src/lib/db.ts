@@ -2,7 +2,8 @@ import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { addDays, todayIn } from './format';
 import { PRIORITY_RANK, nextDateOnComplete } from './task-logic';
 import { localDate, mondayOf, nextWorkday } from './week';
-import { levelOf, parentPeriod, type Level } from './period';
+import { levelOf, parentPeriod, shiftPeriod, yearOf, type Level } from './period';
+import { currentOf, isReached, type Checkin, type Measured } from './progress';
 import { ancestors, subtree } from './rollup';
 
 export type Priority = 'High' | 'Medium' | 'Low';
@@ -206,7 +207,7 @@ export async function setIced(id: string, iced: boolean): Promise<void> {
 
 // ---------------------------------------------------------------- goals
 
-export interface Goal {
+export interface Goal extends Measured {
   id: string;
   name: string;
   color: number;
@@ -218,10 +219,23 @@ export interface Goal {
   notes: string;
   position: number;
   archived_at: string | null;
+  /** The day of the latest check-in. */
+  last_checkin: string | null;
+  /** 0 to 1, set when the goal is closed at the end of its quarter. */
+  score: number | null;
+  closed_at: string | null;
+  /** The goal of an earlier quarter this one continues. */
+  carried_from: string | null;
   /** "Grow consulting › 5 new clients": the names from the top of the tree down to this goal. */
   path: string;
 }
-const GOAL_COLUMNS = 'id, name, color, workspace_id, level, period, parent_id, notes, position, archived_at';
+const latestCheckin = (column: string) => `(SELECT c.${column} FROM goal_checkins c WHERE c.goal_id = goals.id ORDER BY c.day DESC, c.created_at DESC LIMIT 1)`;
+const GOAL_COLUMNS = [
+  'id, name, color, workspace_id, level, period, parent_id, notes, position, archived_at',
+  'metric_unit, metric_start, metric_target, done_at, score, closed_at, carried_from',
+  `${latestCheckin('value')} AS metric_current`,
+  `${latestCheckin('day')} AS last_checkin`,
+].join(', ');
 const LEVEL_RANK: Record<Level, number> = { year: 0, quarter: 1, month: 2 };
 
 /**
@@ -248,16 +262,23 @@ export interface NewGoal {
   workspace_id?: string;
   period: string;
   parent_id?: string | null;
+  metric?: MetricInput;
+}
+/** What a goal is measured by. target null = done or not done. */
+export interface MetricInput {
+  unit: string;
+  start: number | null;
+  target: number | null;
 }
 export async function createGoal(input: NewGoal): Promise<string> {
   const id = crypto.randomUUID();
   const level = levelOf(input.period) ?? 'year';
   await (await database())
     .prepare(
-      `INSERT INTO goals (id, name, color, workspace_id, level, period, parent_id, position, created_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, (SELECT COALESCE(MAX(position), -1) + 1 FROM goals WHERE period = ?6), ?8)`,
+      `INSERT INTO goals (id, name, color, workspace_id, level, period, parent_id, position, created_at, metric_unit, metric_start, metric_target)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, (SELECT COALESCE(MAX(position), -1) + 1 FROM goals WHERE period = ?6), ?8, ?9, ?10, ?11)`,
     )
-    .bind(id, input.name, input.color, input.workspace_id ?? DEFAULT_WORKSPACE, level, input.period, input.parent_id ?? null, now())
+    .bind(id, input.name, input.color, input.workspace_id ?? DEFAULT_WORKSPACE, level, input.period, input.parent_id ?? null, now(), input.metric?.unit ?? '', input.metric?.start ?? null, input.metric?.target ?? null)
     .run();
   return id;
 }
@@ -268,6 +289,7 @@ export interface GoalPatch {
   notes?: string;
   archived?: boolean;
   workspace_id?: string;
+  metric?: MetricInput;
   /** Move the goal in time and in the tree. The level follows the period. */
   placement?: { period: string; parent_id: string | null };
 }
@@ -304,8 +326,98 @@ export async function updateGoal(id: string, patch: GoalPatch): Promise<void> {
   if (patch.name !== undefined) stmts.push(d.prepare('UPDATE goals SET name = ? WHERE id = ?').bind(patch.name, id));
   if (patch.color !== undefined) stmts.push(d.prepare('UPDATE goals SET color = ? WHERE id = ?').bind(patch.color, id));
   if (patch.notes !== undefined) stmts.push(d.prepare('UPDATE goals SET notes = ? WHERE id = ?').bind(patch.notes, id));
+  if (patch.metric) {
+    stmts.push(d.prepare('UPDATE goals SET metric_unit = ?, metric_start = ?, metric_target = ? WHERE id = ?').bind(patch.metric.unit, patch.metric.start, patch.metric.target, id));
+  }
   if (patch.archived !== undefined) stmts.push(d.prepare('UPDATE goals SET archived_at = ? WHERE id = ?').bind(patch.archived ? now() : null, id));
   if (stmts.length) await d.batch(stmts);
+}
+
+/** Tick a milestone, or a quarterly goal without a target. */
+export async function setGoalDone(id: string, done: boolean): Promise<void> {
+  await (await database()).prepare('UPDATE goals SET done_at = ? WHERE id = ?').bind(done ? now() : null, id).run();
+}
+
+/** Every check-in, oldest first. One user makes a few hundred a year, so reviews filter in code. */
+export async function listCheckins(goalId?: string): Promise<Checkin[]> {
+  const { results } = await (await database())
+    .prepare(`SELECT id, goal_id, day, value, note FROM goal_checkins${goalId ? ' WHERE goal_id = ?' : ''} ORDER BY day, created_at`)
+    .bind(...(goalId ? [goalId] : []))
+    .all<Checkin>();
+  return results;
+}
+export async function addCheckin(goalId: string, value: number, note: string): Promise<void> {
+  await (await database())
+    .prepare('INSERT INTO goal_checkins (id, goal_id, day, value, note, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(crypto.randomUUID(), goalId, await today(), value, note, now())
+    .run();
+}
+export async function removeCheckin(id: string): Promise<void> {
+  await (await database()).prepare('DELETE FROM goal_checkins WHERE id = ?').bind(id).run();
+}
+
+/** Score a quarterly goal and close it. Its unfinished milestones close with it. */
+export async function closeGoal(id: string, score: number): Promise<void> {
+  const d = await database();
+  const at = now();
+  await d.batch([
+    d.prepare('UPDATE goals SET score = ?, closed_at = ? WHERE id = ?').bind(score, at, id),
+    d.prepare('UPDATE goals SET closed_at = ? WHERE parent_id = ? AND done_at IS NULL AND closed_at IS NULL').bind(at, id),
+  ]);
+}
+/** Undo closeGoal, milestones included. A copy already carried on stays where it is. */
+export async function reopenGoal(id: string): Promise<void> {
+  const d = await database();
+  await d.batch([
+    d.prepare('UPDATE goals SET closed_at = NULL WHERE parent_id = ?1 AND closed_at = (SELECT closed_at FROM goals WHERE id = ?1)').bind(id),
+    d.prepare('UPDATE goals SET score = NULL, closed_at = NULL WHERE id = ?').bind(id),
+  ]);
+}
+/**
+ * Continue an unreached goal in the next quarter: a copy that starts where this one stands and
+ * keeps the target. Into a new year it goes under the yearly goal of the same name, if there is
+ * one. Does nothing when it was carried before.
+ */
+export async function carryGoal(id: string, withTasks: boolean): Promise<void> {
+  const all = await listGoals(true);
+  const g = all.find((x) => x.id === id);
+  if (!g || g.level !== 'quarter' || isReached(g) || all.some((x) => x.carried_from === id && !x.archived_at)) return;
+  const period = shiftPeriod(g.period, 1);
+  const up = all.find((x) => x.id === g.parent_id);
+  const parent = up?.period === parentPeriod(period)
+    ? up
+    : all.find((x) => up && x.level === 'year' && x.period === yearOf(period) && x.workspace_id === g.workspace_id && x.name === up.name && !x.archived_at);
+  const next = await createGoal({
+    name: g.name, color: g.color, workspace_id: g.workspace_id, period, parent_id: parent?.id ?? null,
+    metric: { unit: g.metric_unit, start: g.metric_target === null ? null : currentOf(g), target: g.metric_target },
+  });
+  const d = await database();
+  const stmts = [d.prepare('UPDATE goals SET carried_from = ?, notes = ? WHERE id = ?').bind(id, g.notes, next)];
+  if (withTasks) {
+    const ids = [...subtree(id, all)];
+    stmts.push(d.prepare(`UPDATE tasks SET goal_id = ?, updated_at = ? WHERE deleted_at IS NULL AND done_at IS NULL AND goal_id IN (${ids.map(() => '?').join(', ')})`).bind(next, now(), ...ids));
+  }
+  await d.batch(stmts);
+}
+
+/** Notes of a monthly check ('2027-03') or a quarter's review ('2027-Q1'). */
+export interface PeriodRow {
+  key: string;
+  notes: string;
+  reviewed_at: string | null;
+}
+export async function getPeriod(key: string): Promise<PeriodRow> {
+  const r = await (await database()).prepare('SELECT key, notes, reviewed_at FROM periods WHERE key = ?').bind(key).first<PeriodRow>();
+  return r ?? { key, notes: '', reviewed_at: null };
+}
+export async function savePeriod(key: string, notes: string, reviewed: boolean): Promise<void> {
+  await (await database())
+    .prepare(
+      `INSERT INTO periods (key, notes, reviewed_at) VALUES (?1, ?2, ?3)
+       ON CONFLICT(key) DO UPDATE SET notes = ?2, reviewed_at = CASE WHEN ?3 IS NULL THEN NULL ELSE COALESCE(reviewed_at, ?3) END`,
+    )
+    .bind(key, notes, reviewed ? now() : null)
+    .run();
 }
 
 /** Open tasks under some goals (a goal and its subtree), plus the ones finished most recently. */
@@ -449,6 +561,14 @@ export async function listPriorities(monday: string): Promise<WeekPriority[]> {
   const { results } = await (await database())
     .prepare('SELECT id, week_start, title, goal_id, position, done_at FROM week_priorities WHERE week_start = ? ORDER BY position, created_at')
     .bind(monday)
+    .all<WeekPriority>();
+  return results;
+}
+/** The priorities of every week that starts between two days (inclusive). */
+export async function prioritiesBetween(from: string, to: string): Promise<WeekPriority[]> {
+  const { results } = await (await database())
+    .prepare('SELECT id, week_start, title, goal_id, position, done_at FROM week_priorities WHERE week_start BETWEEN ? AND ? ORDER BY week_start, position')
+    .bind(from, to)
     .all<WeekPriority>();
   return results;
 }

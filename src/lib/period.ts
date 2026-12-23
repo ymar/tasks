@@ -72,3 +72,48 @@ export function planningYear(today: string): string {
   const y = Number(yearOf(today));
   return String(today.slice(5, 7) === '12' ? y + 1 : y);
 }
+
+/** The first and last day of a period, or null for something that isn't one. */
+export function periodRange(key: string): { from: string; to: string } | null {
+  const level = levelOf(key);
+  if (!level) return null;
+  const y = Number(yearOf(key));
+  const first = level === 'year' ? 1 : level === 'quarter' ? (Number(key.slice(6)) - 1) * 3 + 1 : Number(key.slice(5, 7));
+  const months = level === 'year' ? 12 : level === 'quarter' ? 3 : 1;
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  return { from: iso(new Date(Date.UTC(y, first - 1, 1))), to: iso(new Date(Date.UTC(y, first - 1 + months, 0))) };
+}
+
+/** The period of the same length `n` further on: '2027-Q4' + 1 -> '2028-Q1'. */
+export function shiftPeriod(key: string, n: number): string {
+  const level = levelOf(key);
+  const y = Number(yearOf(key));
+  if (level === 'quarter') {
+    const i = y * 4 + Number(key.slice(6)) - 1 + n;
+    return `${Math.floor(i / 4)}-Q${(i % 4) + 1}`;
+  }
+  if (level === 'month') {
+    const i = y * 12 + Number(key.slice(5, 7)) - 1 + n;
+    return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`;
+  }
+  return String(y + n);
+}
+
+/** The share of a period that has passed by the end of `today`, 0 to 1. */
+export function elapsed(key: string, today: string): number {
+  const r = periodRange(key);
+  if (!r || today < r.from) return 0;
+  const days = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 86_400_000 + 1;
+  return Math.min(1, days(r.from, today) / days(r.from, r.to));
+}
+
+/** The Mondays of the weeks that count for a period: each week belongs to the period it starts in. */
+export function mondaysIn(key: string): string[] {
+  const r = periodRange(key);
+  const out: string[] = [];
+  if (!r) return out;
+  const d = new Date(`${r.from}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7));
+  for (; d.toISOString().slice(0, 10) <= r.to; d.setUTCDate(d.getUTCDate() + 7)) out.push(d.toISOString().slice(0, 10));
+  return out;
+}
