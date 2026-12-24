@@ -13,6 +13,8 @@
   ],
   // OAuth grants and client registrations for the MCP server (src/worker).
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "bbdbd1dacf654636984e0d366dff6030" }],
+  // Every minute: notify devices about tasks whose time has come (src/lib/reminders.ts).
+  "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "TIMEZONE": "Europe/Amsterdam",
     // MCP server: its public origin and the Access team that signs logins. ACCESS_AUD is a secret.
